@@ -12,7 +12,7 @@ function click(e){const b=e.target.closest('[data-pl]');if(!b)return;const i=+b.
 ({new:()=>{draft={name:'',type:'Strength',exercises:[]};builder()},
  edit:()=>{draft=structuredClone(C.S.routines.find(r=>r.id===id));builder()},
  del:()=>{if(!confirm('Delete this routine?'))return;C.S.routines=C.S.routines.filter(r=>r.id!==id);for(const d of DAYS)if(C.S.schedule[d]===id)C.S.schedule[d]=null;C.save('routines');C.save('schedule');C.remove(id);C.render()},
- sched,lib:()=>picker('lib'),add:()=>picker('add'),back:()=>builder(),libback:()=>drawPicker(),
+ mclose:()=>C.closeModal(),sched,lib:()=>picker('lib'),add:()=>picker('add'),back:()=>builder(),libback:()=>drawPicker(),
  close:()=>{C.closeModal();C.render()},
  up:()=>mv(i,-1),down:()=>mv(i,1),rm:()=>{draft.exercises.splice(i,1);builder()},save,
  pick:()=>pick(id),chipm:()=>{pk.m=pk.m===v?'':v;drawPicker()},chipe:()=>{pk.e=v;pk.s='';drawPicker()},chips:()=>{pk.s=pk.s===v?'':v;drawPicker()},
@@ -49,9 +49,10 @@ function save(){if(!draft.name.trim()||!draft.exercises.length)return C.toast('A
 
 // ---------- exercise picker / library ----------
 const chip=(a,v,l,on)=>`<button class="chip ${on?'on':''}" data-pl="${a}" data-v="${v}">${l}</button>`;
+export async function pickFor(muscle,cb){await loadExercises();pk={q:'',m:muscle,e:'',s:'',mode:'swap',cb};drawPicker()}
 async function picker(mode){await loadExercises();pk={q:'',m:'',e:'',s:'',mode};drawPicker()}
 function drawPicker(){const lib=pk.mode==='lib';
- C.modal(`<div class="flex justify-between items-center mb-3"><h3 class="text-lg font-bold">${lib?'Exercise library':'Add exercise'}</h3><button class="btn btn-ghost" style="min-height:40px" data-pl="${lib?'close':'back'}">${lib?'Close':'Back'}</button></div>
+ C.modal(`<div class="flex justify-between items-center mb-3"><h3 class="text-lg font-bold">${lib?'Exercise library':pk.mode==='swap'?'Swap exercise':'Add exercise'}</h3><button class="btn btn-ghost" style="min-height:40px" data-pl="${pk.mode==='add'?'back':lib?'close':'mclose'}">${pk.mode==='add'?'Back':lib?'Close':'Cancel'}</button></div>
  <input id="pq" placeholder="Search name or muscle" value="${esc(pk.q)}" class="mb-3">
  <div class="row mb-2">${MUSCLES.map(m=>chip('chipm',m,m,pk.m===m)).join('')}</div>
  <div class="row mb-2">${chip('chipe','','Any',!pk.e)}${chip('chipe','bw','No equipment',pk.e==='bw')}${chip('chipe','gym','Gym equipment',pk.e==='gym')}</div>
@@ -59,7 +60,7 @@ function drawPicker(){const lib=pk.mode==='lib';
  <div id="plist"></div><button class="btn btn-ghost w-full mt-3" data-pl="custom">+ Custom exercise</button>`);drawList()}
 function drawList(){const r=search(pk),el=document.getElementById('plist');if(!el)return;
  el.innerHTML=`<p class="muted text-xs mb-2">${r.length} exercises${r.length>60?' · showing 60, refine your search':''}</p>`+(r.slice(0,60).map(x=>`<button data-pl="pick" data-id="${x.id}" class="w-full flex items-center gap-3 py-2 text-left">${thumb(x)}<div class="flex-1 min-w-0"><b class="block truncate">${esc(x.name)}</b><span class="muted text-xs">${x.muscle} · ${x.equip==='bw'?'Bodyweight':x.sub||'Gym'}</span></div><span class="pill">${x.tracking==='timed'?'timed':x.tracking==='weighted_reps'?'weighted':'reps'}</span></button>`).join('')||'<p class="muted py-4">No matches. Try a custom exercise.</p>')}
-function pick(id){const x=getEx(id);if(!x)return;
+function pick(id){const x=getEx(id);if(!x)return;if(pk.mode==='swap'){C.closeModal();return pk.cb(x)}
  if(pk.mode==='add'){draft.exercises.push({exId:x.id,name:x.name,muscle:x.muscle,tracking:x.tracking,sets:3,reps:10,weight:0,durationSec:x.tracking==='timed'?45:0,restSec:x.mechanic==='compound'?120:60,cue:cueFor(x.id)});return builder()}
  C.modal(`<button class="btn btn-ghost mb-3" style="min-height:40px" data-pl="libback">Back</button><div class="flex items-center gap-3 mb-3">${thumb(x,72)}<div><h3 class="text-lg font-bold">${esc(x.name)}</h3><p class="muted text-sm">${x.muscle}${x.secondary.length?' + '+x.secondary.slice(0,2).join(', '):''} · ${TRACK[x.tracking]}</p></div></div>
  <input id="pcue" data-id="${x.id}" placeholder="Your 1-line cue" value="${esc(cueFor(x.id))}" maxlength="80" class="mb-3"><ol class="text-sm muted list-decimal pl-5 space-y-1">${x.steps.slice(0,4).map(s=>`<li>${esc(s)}</li>`).join('')}</ol>`)}

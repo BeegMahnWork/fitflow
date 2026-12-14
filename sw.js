@@ -1,4 +1,4 @@
-const V = 'fitflow-v3', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json','icons/icon.svg','data/exercises.json',
+const V = 'fitflow-v4', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json','icons/icon.svg','data/exercises.json',
  'exercises-db.js','planner.js','workout-player.js','analytics.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
  ...['app','auth','firestore'].map(n => `https://www.gstatic.com/firebasejs/10.12.2/firebase-${n}.js`)];
@@ -20,9 +20,10 @@ self.addEventListener('fetch', e => {
 // Notification actions (Next/Skip wired fully in the workout-player step)
 self.addEventListener('message', e => { if (e.data?.type === 'notify') self.registration.showNotification(e.data.title, e.data.opts || {}); });
 self.addEventListener('notificationclick', e => {
-  e.notification.close();
+  e.notification.close(); const act = e.action || 'open';
   e.waitUntil(clients.matchAll({type:'window', includeUncontrolled:true}).then(cs => {
-    cs.forEach(c => c.postMessage({type:'notif-action', action: e.action || 'open'}));
-    return cs[0] ? cs[0].focus() : clients.openWindow('./');
+    cs.forEach(c => c.postMessage({type:'notif-action', action: act}));
+    if (!cs.length) return clients.openWindow('./');                      // app closed: reopen, state restores from localStorage
+    if (act === 'open') return cs[0].focus();                              // Next/Skip stay in the background
   }));
 });

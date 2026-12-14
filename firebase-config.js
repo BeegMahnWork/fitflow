@@ -42,11 +42,15 @@ export async function initFirebase() {
     const [app, au, fs] = await Promise.all([import(B+'firebase-app.js'), import(B+'firebase-auth.js'), import(B+'firebase-firestore.js')]);
     const a = app.initializeApp(firebaseConfig);
     fb.auth = au.getAuth(a); fb.db = fs.getFirestore(a); fb.m = { ...au, ...fs };
+    try { await au.getRedirectResult(fb.auth); } catch (e) { fb.redirectError = e.code; }
     try { await fs.enableIndexedDbPersistence(fb.db); } catch (e) { console.warn('Persistence:', e.code); }
     return true;
   } catch (e) { console.warn('Firebase unavailable (offline?)', e); return false; }
 }
-export const signInGoogle = () => fb.m.signInWithPopup(fb.auth, new fb.m.GoogleAuthProvider());
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// Installed PWAs can't reliably use popups (auth/cancelled-popup-request) -> use redirect there.
+export const signInGoogle = () => { const p = new fb.m.GoogleAuthProvider();
+  return standalone() ? fb.m.signInWithRedirect(fb.auth, p) : fb.m.signInWithPopup(fb.auth, p); };
 export const signInEmail = (e, p) => fb.m.signInWithEmailAndPassword(fb.auth, e, p);
 export const signUpEmail = (e, p) => fb.m.createUserWithEmailAndPassword(fb.auth, e, p);
 export const signOutUser = () => fb.m.signOut(fb.auth);

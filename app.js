@@ -1,4 +1,5 @@
 import * as planner from './planner.js';
+import * as player from './workout-player.js';
 import * as exdb from './exercises-db.js';
 import { fb, initFirebase, signInGoogle, signInEmail, signUpEmail, signOutUser, onUser } from './firebase-config.js';
 const $ = s => document.querySelector(s), DAYS = ['mon','tue','wed','thu','fri','sat','sun'], LBL = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -18,7 +19,7 @@ const icons = () => window.lucide && lucide.createIcons();
 const toast = t => { const d=document.createElement('div'); d.className='toast glass'; d.textContent=t; document.body.append(d); setTimeout(()=>d.remove(),2200); };
 function modal(html){ const r=$('#modal-root'); r.innerHTML=`<div class="overlay"><div class="sheet glass">${html}</div></div>`; r.firstChild.onclick=e=>{if(e.target===r.firstChild)closeModal()}; icons(); }
 const closeModal = () => $('#modal-root').innerHTML='';
-const startRoutine = id => { closeModal(); toast('Workout player arrives in Step 3'); };  // TODO workout-player.js
+const startRoutine = id => { closeModal(); player.start(id); };
 
 // ---------- views ----------
 const views = {
@@ -72,24 +73,29 @@ function authScreen(){
    <button class="btn btn-ghost w-full mt-3" id="local">Continue offline (local mode)</button><p id="err" class="text-sm mt-3" style="color:#f87171"></p>`);
   const go=fn=>async()=>{try{await fn();closeModal()}catch(e){$('#err').textContent=e.code||e.message}};
   $('#local').onclick=()=>{S.mode='local';LS.set('mode','local');closeModal()};
-  if(fb.configured){ $('#g').onclick=go(signInGoogle); $('#si').onclick=go(()=>signInEmail($('#em').value,$('#pw').value)); $('#su').onclick=go(()=>signUpEmail($('#em').value,$('#pw').value)); }
+  if(fb.configured){ $('#g').onclick=async()=>{const g=$('#g');g.disabled=true;g.style.opacity=.5;g.textContent='Signing in…';try{await signInGoogle();closeModal()}catch(e){g.disabled=false;g.style.opacity=1;g.textContent='Continue with Google';$('#err').textContent=e.code||e.message}}; $('#si').onclick=go(()=>signInEmail($('#em').value,$('#pw').value)); $('#su').onclick=go(()=>signUpEmail($('#em').value,$('#pw').value)); }
 }
 // ---------- cloud sync (Firestore; queued offline by persistence) ----------
-const COL={routines:'routines',custom:'customExercises',cues:'cues'};
-const docs=k=>k==='routines'?S.routines:k==='custom'?exdb.state.custom:Object.entries(exdb.state.cues).map(([id,text])=>({id,text}));
-function save(k){ if(k==='routines'||k==='schedule')LS.set(k,S[k]); else exdb.persist();
+const COL={history:'history',routines:'routines',custom:'customExercises',cues:'cues'};
+const docs=k=>k==='routines'?S.routines:k==='history'?S.history:k==='custom'?exdb.state.custom:Object.entries(exdb.state.cues).map(([id,text])=>({id,text}));
+function save(k,list){ if(k==='routines'||k==='schedule'||k==='history')LS.set(k,S[k]); else exdb.persist();
   if(!S.user||!fb.db)return; const {doc,setDoc}=fb.m,b=`users/${S.user.uid}`;
-  try{ if(k==='schedule')setDoc(doc(fb.db,b+'/schedule/main'),S.schedule); else docs(k).forEach(d=>setDoc(doc(fb.db,`${b}/${COL[k]}/${d.id}`),d)); }catch(e){console.warn(e)} }
+  try{ if(k==='schedule')setDoc(doc(fb.db,b+'/schedule/main'),S.schedule); else (list||docs(k)).forEach(d=>setDoc(doc(fb.db,`${b}/${COL[k]}/${d.id}`),d)); }catch(e){console.warn(e)} }
 function remove(id){ if(S.user&&fb.db){const {doc,deleteDoc}=fb.m; deleteDoc(doc(fb.db,`users/${S.user.uid}/routines/${id}`)).catch(console.warn)} }
-async function pull(){ const {collection,getDocs,doc,getDoc}=fb.m,b=`users/${S.user.uid}`;
-  const rs=await getDocs(collection(fb.db,b+'/routines')); if(rs.empty)save('routines'); else {S.routines=rs.docs.map(d=>d.data());LS.set('routines',S.routines)}
-  const sc=await getDoc(doc(fb.db,b+'/schedule/main')); if(sc.exists()){S.schedule=sc.data();LS.set('schedule',S.schedule)} else save('schedule');
-  const cs=await getDocs(collection(fb.db,b+'/customExercises')); if(!cs.empty){exdb.state.custom=cs.docs.map(d=>d.data())} else save('custom');
-  const cu=await getDocs(collection(fb.db,b+'/cues')); if(!cu.empty){exdb.state.cues=Object.fromEntries(cu.docs.map(d=>[d.id,d.data().text]))} else save('cues');
-  exdb.persist(); exdb.reloadCustom(); }
+let unsubs=[]; const seen={};
+function listen(){ unsubs.forEach(f=>f()); unsubs=[]; const {collection,doc,onSnapshot}=fb.m,b=`users/${S.user.uid}`;
+  const col=(k,name,apply)=>unsubs.push(onSnapshot(collection(fb.db,`${b}/${name}`),s=>{
+    if(s.empty){ if(!s.metadata.fromCache){ seen[k]?apply([]):save(k) } } else apply(s.docs.map(d=>d.data()));
+    if(!s.metadata.fromCache)seen[k]=1; if(!document.querySelector('#player'))render(); }));
+  col('routines','routines',v=>{S.routines=v;LS.set('routines',v)});
+  col('history','history',v=>{S.history=v.sort((x,y)=>y.endedAt-x.endedAt);LS.set('history',S.history)});
+  col('custom','customExercises',v=>{exdb.state.custom=v;exdb.persist();exdb.reloadCustom()});
+  col('cues','cues',v=>{exdb.state.cues=Object.fromEntries(v.map(d=>[d.id,d.text]));exdb.persist()});
+  unsubs.push(onSnapshot(doc(fb.db,b+'/schedule/main'),s=>{ if(s.exists()){S.schedule=s.data();LS.set('schedule',S.schedule);render()} else if(!s.metadata.fromCache)save('schedule') })); }
 planner.init({S,modal,closeModal,toast,render,icons,estMin,save,remove});
+player.init({S,modal,closeModal,toast,render,icons,estMin,save});
 // ---------- boot ----------
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
 navigator.serviceWorker?.addEventListener('message',e=>{ if(e.data?.type==='notif-action') console.log('notif action',e.data.action); }); // TODO workout-player.js
 render();
-initFirebase().then(ok=>{ onUser(u=>{ S.user=u; if(u){S.mode='cloud';LS.set('mode','cloud');pull().then(render).catch(console.warn)} render(); if(!u&&!S.mode) authScreen(); }); if(!ok&&!S.mode) authScreen(); });
+initFirebase().then(ok=>{ if(fb.redirectError)toast('Sign-in failed: '+fb.redirectError); onUser(u=>{ S.user=u; if(u){S.mode='cloud';LS.set('mode','cloud');listen()} if(!u){unsubs.forEach(f=>f());unsubs=[]} render(); if(!u&&!S.mode) authScreen(); }); if(!ok&&!S.mode) authScreen(); });
