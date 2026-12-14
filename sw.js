@@ -1,4 +1,4 @@
-const V = 'fitflow-v14', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
+const V = 'fitflow-v15', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
  'icons/icon.svg','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png','icons/apple-touch-icon.png',
  'data/exercises.json','exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js'];
@@ -48,7 +48,11 @@ const kv = (m, k, v) => new Promise((res, rej) => { const o = indexedDB.open('ff
 self.addEventListener('periodicsync', e => { if (e.tag !== 'morning-reminder') return; e.waitUntil((async () => {
   const rm = await kv('readonly', 'reminder'); if (!rm?.enabled) return;
   const n = new Date(), day = ['sun','mon','tue','wed','thu','fri','sat'][n.getDay()], today = new Date(n.getTime() - n.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-  if (n.getHours() < 7 || n.getHours() >= 11 || await kv('readonly', 'lastReminder') === today) return;
+  const [hh, mm] = (rm.time || '07:00').split(':').map(Number);
+  const target = (Number.isFinite(hh) ? hh : 7) * 60 + (Number.isFinite(mm) ? mm : 0);
+  const nowMin = n.getHours() * 60 + n.getMinutes();
+  const diff = (nowMin - target + 1440) % 1440;
+  if (diff >= 240 || await kv('readonly', 'lastReminder') === today) return;
   const r = rm.days?.[day]; if (!r) return; await kv('readwrite', 'lastReminder', today);
   return self.registration.showNotification(`Today: ${r.name}`, { body: `~${r.min} min · ${r.n} exercises. Let's go!`, tag: 'morning', icon: 'icons/icon.svg' });
 })()) });
