@@ -1,11 +1,12 @@
-// Progress tab: exercise progression charts, PR history, session history, bodyweight tracker, workout-summary chart.
+// Progress tab: exercise progression charts (incl. Est. 1RM), 1RM leaderboard, weekly muscle-group volume, PR history, session history, bodyweight & measurements.
 import { fb } from './firebase-config.js';
+import { getEx, MUSCLES } from './exercises-db.js';
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem('ff:' + k)) ?? d } catch { return d } }, lset = (k, v) => localStorage.setItem('ff:' + k, JSON.stringify(v));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const isoD = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const fmt = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-let C, bw = ls('bodyweight', []), st = { ex: '', metric: '', range: '3M' }, view = { pts: [] }, charts = {}, unsub = null, curUid = null;
-const METRICS = { weighted_reps: { weight: ['Top set', 'kg'], vol: ['Volume', 'kg·reps'], reps: ['Best reps', 'reps'] }, bodyweight_reps: { reps: ['Best set', 'reps'], vol: ['Total reps', 'reps'] }, timed: { dur: ['Longest hold', 's'] } };
+let C, bw = ls('bodyweight', []), st = { ex: '', metric: '', range: '3M', mvWeek: 'this', mvTarget: ls('mvTarget', 10) }, view = { pts: [] }, charts = {}, unsub = null, curUid = null;
+const METRICS = { weighted_reps: { weight: ['Top set', 'kg'], e1rm: ['Est. 1RM', 'kg'], vol: ['Volume', 'kg·reps'], reps: ['Best reps', 'reps'] }, bodyweight_reps: { reps: ['Best set', 'reps'], vol: ['Total reps', 'reps'] }, timed: { dur: ['Longest hold', 's'] } };
 const DAYS = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, All: 0 };
 const fset = s => s.durationSec != null ? s.durationSec + 's' : (s.weight ? s.weight + 'kg×' : '') + s.reps;
 
@@ -18,12 +19,11 @@ export function init(ctx) {
   document.addEventListener('change', e => { const t = e.target;
     if (t.dataset?.an === 'ex') { st.ex = t.value; st.metric = ''; C.render() }
     if (t.id === 'bw-file') importBw(t.files[0]) });
-  setInterval(watch, 1500); setInterval(() => watchMs(), 1500);   // follows the real Firebase auth user, independent of app.js
+  setInterval(watch, 1500); setInterval(() => watchMs(), 1500);
 }
 
 // ---------- charts ----------
 const grad = (c, col) => { const a = c.chart.chartArea; if (!a) return col + '33'; const g = c.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom); g.addColorStop(0, col + '88'); g.addColorStop(1, col + '00'); return g };
-// One-time animation: points rise from the baseline, then the chart settles (resizes don't animate).
 const rise = { animation: { duration: 900, easing: 'easeOutCubic' }, animations: { y: { from: c => c.type === 'data' ? c.chart.scales.y.getPixelForValue(c.chart.scales.y.min) : undefined } } };
 const base = (unit, mini) => ({ responsive: true, maintainAspectRatio: false, ...rise, plugins: { legend: { display: false } },
   scales: { x: { display: !mini, grid: { display: false }, ticks: { color: '#8b8ba0', maxTicksLimit: 6 } }, y: { display: !mini, grid: { color: 'rgba(255,255,255,.06)' }, ticks: { color: '#8b8ba0' }, title: { display: !!unit && !mini, text: unit, color: '#8b8ba0' } } } });
@@ -36,8 +36,72 @@ function series(id) {
   const out = []; for (const h of [...C.S.history].sort((a, b) => a.endedAt - b.endedAt)) {
     const e = h.exercises.find(x => x.exId === id && !x.skipped && x.sets?.length); if (!e) continue; const s = e.sets, r = s.map(x => x.reps || 0);
     out.push({ date: h.date, tracking: e.tracking, weight: Math.max(...s.map(x => x.weight || 0)), reps: Math.max(...r), vol: e.tracking === 'weighted_reps' ? s.reduce((a, x) => a + (x.weight || 0) * (x.reps || 0), 0) : r.reduce((a, b) => a + b, 0),
-      dur: Math.max(...s.map(x => x.durationSec || 0)), e1rm: Math.max(...s.map(x => (x.weight || 0) * (1 + (x.reps || 0) / 30))), sets: s }) }
+      dur: Math.max(...s.map(x => x.durationSec || 0)), e1rm: Math.round(Math.max(...s.map(x => (x.weight || 0) * (1 + (x.reps || 0) / 30))) * 10) / 10, sets: s }) }
   return out;
+}
+
+// ---------- 1RM leaderboard across weighted exercises ----------
+function allOneRMs() {
+  const m = new Map();
+  for (const h of C.S.history) {
+    for (const e of h.exercises) {
+      if (e.skipped || e.tracking !== 'weighted_reps' || !e.sets?.length) continue;
+      for (const s of e.sets) {
+        const w = +s.weight || 0, r = +s.reps || 0;
+        if (w <= 0 || r <= 0) continue;
+        const est = r === 1 ? w : Math.round(w * (1 + r / 30) * 10) / 10;
+        const cur = m.get(e.exId);
+        if (!cur || est > cur.e1rm) m.set(e.exId, { exId: e.exId, name: e.name, e1rm: est, weight: w, reps: r, date: h.date });
+      }
+    }
+  }
+  return [...m.values()].sort((a, b) => b.e1rm - a.e1rm);
+}
+function oneRmCard() {
+  const list = allOneRMs();
+  return `<section class="glass p-4 mb-4"><b>Estimated 1-rep max</b><p class="muted text-xs mt-1">Best calculated 1RM per weighted exercise (tap any lift to chart it above).</p>
+  ${list.length ? list.slice(0, 10).map(x => `<button type="button" class="an-row" data-an="pickex" data-v="${esc(x.exId)}"><span><b>${esc(x.name)}</b><br><span class="muted text-xs">${x.weight} kg × ${x.reps} reps · ${fmt(x.date)}</span></span><span class="pill" style="color:var(--cyan);background:rgba(34,211,238,.12)">${x.e1rm.toFixed(1)} kg</span></button>`).join('')
+  : '<p class="muted text-sm mt-2">Log a weighted exercise to calculate your estimated 1RM.</p>'}</section>`;
+}
+
+// ---------- weekly muscle-group volume ----------
+const monOf = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 6e4); x.setUTCHours(0, 0, 0, 0); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10) };
+const addDays = (iso, n) => { const x = new Date(iso + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) };
+function resolveMuscle(e) {
+  if (e.muscle && MUSCLES.includes(e.muscle)) return e.muscle;
+  const db = getEx(e.exId);
+  if (db?.muscle && MUSCLES.includes(db.muscle)) return db.muscle;
+  for (const r of C.S.routines) {
+    const match = r.exercises?.find(x => x.exId === e.exId || x.name === e.name);
+    if (match?.muscle && MUSCLES.includes(match.muscle)) return match.muscle;
+  }
+  return 'Other';
+}
+function muscleVolumeCard() {
+  const thisMon = monOf(new Date());
+  const start = st.mvWeek === 'last' ? addDays(thisMon, -7) : thisMon;
+  const end = addDays(start, 6);
+  const counts = Object.fromEntries(MUSCLES.map(m => [m, 0]));
+  for (const h of C.S.history) {
+    if (h.date < start || h.date > end) continue;
+    for (const e of h.exercises) {
+      if (e.skipped || !e.sets?.length) continue;
+      const m = resolveMuscle(e);
+      if (counts[m] != null) counts[m] += e.sets.length;
+    }
+  }
+  const tgt = Math.min(20, Math.max(6, +st.mvTarget || 10));
+  const totalSets = Object.values(counts).reduce((a, b) => a + b, 0);
+  return `<section class="glass p-4 mb-4"><div class="flex items-center justify-between gap-2"><b>Weekly muscle volume</b>
+  <div class="flex gap-1.5"><button type="button" class="chip ${st.mvWeek === 'this' ? 'on' : ''}" data-an="mvweek" data-v="this">This week</button><button type="button" class="chip ${st.mvWeek === 'last' ? 'on' : ''}" data-an="mvweek" data-v="last">Last week</button></div></div>
+  <div class="flex items-center justify-between mt-2"><span class="muted text-xs">${totalSets} working sets · target ${tgt}/muscle</span>
+  <div class="flex items-center gap-1.5"><button type="button" class="chip" style="min-height:28px;padding:0 9px" data-an="mvtgt-">-</button><button type="button" class="chip" style="min-height:28px;padding:0 9px" data-an="mvtgt+">+</button></div></div>
+  <div class="mt-3 space-y-2.5">${MUSCLES.map(m => {
+    const s = counts[m], pct = Math.min(100, Math.round((s / tgt) * 100)), hit = s >= tgt;
+    const col = hit ? 'var(--emerald)' : s > 0 ? 'var(--cyan)' : 'rgba(255,255,255,.16)';
+    return `<div><div class="flex justify-between text-xs mb-1"><span><b>${m}</b></span><span style="color:${hit ? 'var(--emerald)' : 'var(--muted)'}">${s} / ${tgt} sets${hit ? ' ✓' : s === 0 ? ' · lagging' : ''}</span></div>
+    <div style="height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:${pct}%;background:${col};border-radius:99px;transition:width .35s ease"></div></div></div>`;
+  }).join('')}</div></section>`;
 }
 
 // ---------- Progress view ----------
@@ -56,7 +120,7 @@ export function progressView() {
    ${e1 ? `<div class="flex items-center gap-2 mt-3"><span class="muted text-sm">Est. 1RM</span><b class="text-xl">${e1.toFixed(1)} kg</b>${chg != null ? `<span class="pill">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% in range</span>` : ''}</div>` : ''}
    ${pts.length ? `<div class="an-canvas mt-3"><canvas id="c-ex"></canvas></div>${lastSets ? `<p class="muted text-xs mt-2">Last session: ${lastSets.map(fset).join(', ')}</p>` : ''}` : '<p class="muted mt-4">No sessions in this range.</p>'}`
    : '<p class="muted">Finish a workout to see exercise progression here.</p>'}</section>
-  ${bwCard()}${msCard()}
+  ${oneRmCard()}${muscleVolumeCard()}${bwCard()}${msCard()}
   <section class="glass p-4 mb-4"><b>Personal records</b>${prs.length ? prs.map(p => `<div class="an-row"><span><span class="muted text-xs">${fmt(p.date)}</span><br>${esc(p.name)}</span><span class="pill" style="background:rgba(245,158,11,.15);color:#fbbf24">🏆 ${p.type === 'weight' ? p.value + ' kg' : p.type === 'reps' ? p.value + ' reps @ ' + p.at + ' kg' : p.value + 's'}</span></div>`).join('') : '<p class="muted text-sm mt-2">No records yet. They appear when you beat a previous session.</p>'}</section>
   <section class="glass p-4"><b>Session history</b>${C.S.history.length ? C.S.history.slice(0, 20).map(h => `<button class="an-row" data-an="sess" data-id="${h.id}"><span><span class="muted text-xs">${fmt(h.date)}</span><br>${esc(h.routineName)}</span><span class="muted text-sm">${Math.round(h.actualSec / 60)} min${h.prs?.length ? ' · 🏆' + h.prs.length : ''}</span></button>`).join('') : '<p class="muted text-sm mt-2">No sessions yet.</p>'}</section></div>`;
 }
@@ -82,6 +146,10 @@ const saveBw = push => { bw = clean(bw); lset('bodyweight', bw); syncPush(push |
 function click(e) {
   const b = e.target.closest('[data-an]'); if (!b) return; const a = b.dataset.an, v = b.dataset.v;
   ({ metric: () => { st.metric = v; C.render() }, range: () => { st.range = v; C.render() }, sess: () => sessModal(b.dataset.id), close: () => C.closeModal(),
+    pickex: () => { st.ex = v; st.metric = 'e1rm'; C.render(); scrollTo({ top: 0, behavior: 'smooth' }) },
+    mvweek: () => { st.mvWeek = v; C.render() },
+    'mvtgt-': () => { st.mvTarget = Math.max(6, (st.mvTarget || 10) - 2); lset('mvTarget', st.mvTarget); C.render() },
+    'mvtgt+': () => { st.mvTarget = Math.min(20, (st.mvTarget || 10) + 2); lset('mvTarget', st.mvTarget); C.render() },
     bwadd: () => { const kg = +document.getElementById('bw-kg').value, d = document.getElementById('bw-date').value; if (!(kg >= 20 && kg <= 400) || !d) return C.toast('Enter weight (20–400 kg) and date');
       bw.push({ date: d, kg }); saveBw([{ date: d, kg: Math.round(kg * 10) / 10 }]); C.render(); C.toast('Weight logged') },
     bwdel: () => { bw = bw.filter(x => x.date !== v); lset('bodyweight', bw); syncDrop(v); C.render() },
@@ -101,7 +169,7 @@ function sessModal(id) {
   ${h.exercises.map(e => `<div class="an-row"><span>${esc(e.name)}</span><span class="muted text-sm">${e.skipped ? 'skipped' : e.sets.map(fset).join(', ')}</span></div>`).join('')}<button class="btn btn-ghost w-full mt-4" data-an="close">Close</button>`);
 }
 
-// ---------- bodyweight cloud sync: users/{uid}/bodyweight/{date} {date, kg} ----------
+// ---------- bodyweight cloud sync ----------
 const uid = () => fb.db && fb.auth?.currentUser?.uid;
 const syncPush = list => { const u = uid(); if (!u) return; const { doc, setDoc } = fb.m; list.forEach(e => setDoc(doc(fb.db, `users/${u}/bodyweight/${e.date}`), { date: e.date, kg: e.kg }).catch(console.warn)) };
 const syncDrop = d => { const u = uid(); if (u) fb.m.deleteDoc(fb.m.doc(fb.db, `users/${u}/bodyweight/${d}`)).catch(console.warn) };
@@ -109,13 +177,13 @@ function watch() {
   const u = uid() || null; if (u === curUid) return; unsub?.(); unsub = null; curUid = u; if (!u) return;
   let first = true; unsub = fb.m.onSnapshot(fb.m.collection(fb.db, `users/${u}/bodyweight`), s => {
     if (s.metadata.fromCache) return; const cloud = s.docs.map(d => d.data()), before = JSON.stringify(bw);
-    if (first) { first = false; const have = new Set(cloud.map(e => e.date)), extra = bw.filter(e => !have.has(e.date)); bw = clean([...cloud, ...extra]); if (extra.length) syncPush(extra) }   // merge local + cloud on first sync
+    if (first) { first = false; const have = new Set(cloud.map(e => e.date)), extra = bw.filter(e => !have.has(e.date)); bw = clean([...cloud, ...extra]); if (extra.length) syncPush(extra) }
     else bw = clean(cloud);
     lset('bodyweight', bw); if (JSON.stringify(bw) !== before && C.S.tab === 'progress' && !document.querySelector('#player')) C.render();
   });
 }
 
-// ---------- workout summary chart (used by workout-player.js) ----------
+// ---------- workout summary chart ----------
 export function summaryChart(entry, prevEx) {
   const v = e => e.tracking === 'timed' ? e.sets.reduce((a, s) => a + (s.durationSec || 0), 0) : e.tracking === 'weighted_reps' ? e.sets.reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0) : e.sets.reduce((a, s) => a + (s.reps || 0), 0);
   const cur = entry.exercises.filter(e => !e.skipped && e.sets.length), pm = new Map((prevEx || []).filter(e => !e.skipped).map(e => [e.exId, e]));
@@ -125,11 +193,11 @@ export function summaryChart(entry, prevEx) {
   mk('c-sum', { type: 'bar', data: { labels: cur.map(e => e.name.length > 12 ? e.name.slice(0, 11) + '…' : e.name), datasets: ds }, options: o });
 }
 
-// ---------- used by settings.js (full backup) ----------
+// ---------- used by settings.js ----------
 export const getBodyweight = () => bw;
 export function mergeBodyweight(list) { const ok = clean(list); if (!ok.length) return 0; bw = clean([...bw, ...ok]); lset('bodyweight', bw); syncPush(ok); return ok.length }
 
-// ---------- body measurements (cm): users/{uid}/measurements/{date} {date, waist?, chest?, hips?, arm?, thigh?} ----------
+// ---------- body measurements (cm) ----------
 const MF = { waist: 'Waist', chest: 'Chest', hips: 'Hips', arm: 'Arm', thigh: 'Thigh' };
 let ms = ls('measurements', []), msSel = 'waist', unsubMs = null, curMs = null;
 const cleanMs = a => [...new Map(a.filter(e => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date)).map(e => { const o = { date: e.date }; for (const k in MF) { const v = +e[k]; if (v >= 5 && v <= 300) o[k] = Math.round(v * 10) / 10 } return o }).filter(o => Object.keys(o).length > 1).map(o => [o.date, o])).values()].sort((x, y) => x.date.localeCompare(y.date));
