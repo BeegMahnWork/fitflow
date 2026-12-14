@@ -236,9 +236,17 @@ function authScreen(){
    <p id="okmsg" class="text-sm mb-2" style="color:var(--emerald)"></p>
    <div class="flex gap-2"><button type="button" class="btn btn-primary flex-1" id="si">Sign in</button><button type="button" class="btn btn-ghost flex-1" id="su">Create</button></div>`
    :`<p class="pill mb-3">Firebase not configured yet — add your config in firebase-config.js</p>`}
-   <button type="button" class="btn btn-ghost w-full mt-3" id="local">Continue offline (local mode)</button>`);
+   <button type="button" class="btn btn-ghost w-full mt-3" id="local">Continue offline (local mode)</button>
+   <button type="button" class="text-xs muted underline w-full mt-3 py-1" id="reset-auth">Trouble signing in? Reset login cache</button>`);
 
   $('#local').onclick=()=>{S.mode='local';LS.set('mode','local');closeModal();showPendingImport()};
+  $('#reset-auth').onclick=async()=>{
+    try{ await signOutUser(); }catch{}
+    LS.set('userCache',null);
+    await new Promise(res=>{ const req=indexedDB.deleteDatabase('firebaseLocalStorageDb'); req.onsuccess=req.onerror=req.onblocked=res; });
+    toast('Login cache cleared — reloading…');
+    setTimeout(()=>location.reload(),600);
+  };
   if(!fb.configured) return;
 
   const setStatus=(err='',ok='')=>{ if($('#err'))$('#err').textContent=err; if($('#okmsg'))$('#okmsg').textContent=ok; };
@@ -250,16 +258,18 @@ function authScreen(){
 
   $('#g').onclick=async()=>{
     const g=$('#g'); g.disabled=true; g.style.opacity=.5; g.textContent='Signing in…'; setStatus();
-    const timer=setTimeout(()=>resetG('Google window did not finish. Try again or use Email & Password.'),20000);
-    const onVis=()=>{ if(!document.hidden && !S.user) setTimeout(()=>{ if(!S.user) resetG(); },1500); };
-    document.addEventListener('visibilitychange',onVis,{once:true});
+    const timer=setTimeout(()=>resetG('Google window did not finish. Try again or use Email & Password.'),25000);
+    const onVis=()=>{ if(!document.hidden && !S.user){ document.removeEventListener('visibilitychange',onVis); setTimeout(()=>{ if(!S.user && $('#g')) resetG(); },5000); } };
+    document.addEventListener('visibilitychange',onVis);
     try{
       await signInGoogle();
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange',onVis);
       closeModal();
       showPendingImport();
     }catch(e){
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange',onVis);
       resetG(authMsg(e));
     }
   };
@@ -273,7 +283,7 @@ function authScreen(){
     try{
       await Promise.race([
         fn(em,pw),
-        new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('Sign-in timed out. Check your connection or reload and try again.')),15000); })
+        new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('Sign-in timed out. Tap "Reset login cache" below or check your connection.')),15000); })
       ]);
       clearTimeout(timer);
       if($('#si')||$('#su')) closeModal();
@@ -385,7 +395,7 @@ settings.init({S,modal,closeModal,toast,render,icons,estMin,save});
 if('serviceWorker' in navigator){
   let reloaded=false;
   navigator.serviceWorker.addEventListener('controllerchange',()=>{
-    if(reloaded||document.querySelector('#player')) return;
+    if(reloaded||document.querySelector('#player')||$('#modal-root')?.innerHTML) return;
     reloaded=true; location.reload();
   });
   navigator.serviceWorker.register('sw.js').then(reg=>{
