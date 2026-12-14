@@ -1,4 +1,4 @@
-// Step 5: weekly streak + goal, full backup/restore, 07:00 reminder (+ optional ntfy.sh). Self-contained; syncs
+// Step 5: weekly streak + goal, full backup/restore, customizable reminder (+ optional ntfy.sh). Self-contained; syncs
 // users/{uid}/profile/main (ff:profile) and users/{uid}/settings/main (ff:settings).
 import { fb } from './firebase-config.js';
 import * as ex from './exercises-db.js';
@@ -7,7 +7,8 @@ const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], SUN = ['sun', 'm
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem('ff:' + k)) ?? d } catch { return d } }, lset = (k, v) => localStorage.setItem('ff:' + k, JSON.stringify(v));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-let C, prof = { targetPerWeek: 3, units: 'kg', createdAt: Date.now(), ...ls('profile', {}) }, set = { notify7am: false, ntfyTopic: '', ...ls('settings', {}) }, unsubs = [], curUid = null;
+const validTime = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : '07:00';
+let C, prof = { targetPerWeek: 3, units: 'kg', createdAt: Date.now(), ...ls('profile', {}) }, set = { notify7am: false, reminderTime: '07:00', ntfyTopic: '', ...ls('settings', {}) }, unsubs = [], curUid = null;
 const kv = (m, k, v) => new Promise((res, rej) => { const o = indexedDB.open('ff', 1); o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => rej(o.error);
   o.onsuccess = () => { const s = o.result.transaction('kv', m).objectStore('kv'), r = m === 'readonly' ? s.get(k) : s.put(v, k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) } });
 
@@ -30,22 +31,44 @@ const thisWeek = () => counts()[mon(iso(new Date()))] || 0;
 
 // ---------- Profile UI (insert ${settings.profileSection()} in the Profile view) ----------
 export function profileSection() {
-  const on = set.notify7am, perm = window.Notification ? Notification.permission : 'unsupported';
+  const on = set.notify7am, perm = window.Notification ? Notification.permission : 'unsupported', rt = validTime(set.reminderTime);
   return `<section class="glass p-5 mt-4"><b>Weekly goal</b><div class="flex items-center justify-between mt-3"><span class="muted">Workouts per week</span>
   <div class="flex items-center gap-3"><button class="chip" data-st="tgt-">−</button><b class="text-xl" style="min-width:20px;text-align:center">${prof.targetPerWeek}</b><button class="chip" data-st="tgt+">+</button></div></div>
   <p class="muted text-sm mt-3">🔥 ${streak()}-week streak · this week ${thisWeek()}/${prof.targetPerWeek}</p></section>
-  <section class="glass p-5 mt-4"><div class="flex items-center justify-between"><b>Morning reminder (07:00)</b><button class="chip ${on ? 'on' : ''}" data-st="tog">${on ? 'On' : 'Off'}</button></div>
+  <section class="glass p-5 mt-4"><div class="flex items-center justify-between gap-2"><div class="flex items-center gap-1.5"><b>Morning reminder (${esc(rt)})</b><button type="button" class="p-1.5 rounded-lg muted" style="line-height:0" data-st="edittime" aria-label="Edit reminder time"><i data-lucide="pencil" width="14" height="14"></i></button></div><button class="chip ${on ? 'on' : ''}" data-st="tog">${on ? 'On' : 'Off'}</button></div>
   <p class="muted text-xs mt-2">Shows today's routine and duration when a workout is scheduled. ${perm === 'denied' ? 'Notifications are blocked in your browser settings.' : 'Works when the app is installed; Android may also deliver it while closed.'}</p>
   <input id="ntfy-topic" class="mt-3" placeholder="Optional ntfy.sh topic (reliable background delivery)" value="${esc(set.ntfyTopic)}" maxlength="64" autocapitalize="off">
-  <p class="muted text-xs mt-2">Install the free ntfy app, subscribe to your topic and pick a hard-to-guess name (topics are public). While this is set, the app schedules your next 3 mornings on ntfy.sh whenever you open it.</p>
+  <p class="muted text-xs mt-2">Install the free ntfy app, subscribe to your topic and pick a hard-to-guess name (topics are public). While this is set, the app schedules your next 3 days on ntfy.sh whenever you open it.</p>
   <div class="flex gap-2 mt-3"><button class="btn btn-ghost flex-1" style="min-height:44px" data-st="testn">Test notification</button><button class="btn btn-ghost flex-1" style="min-height:44px" data-st="testntfy">Test ntfy</button></div></section>
   <section class="glass p-5 mt-4"><b>Backup</b><p class="muted text-xs mt-1">Routines, schedule, history, custom exercises, cues, bodyweight, goal and reminder settings in one file.</p>
   <div class="flex gap-2 mt-3"><button class="btn btn-ghost flex-1" style="min-height:44px" data-st="bexp">Export all data</button><button class="btn btn-ghost flex-1" style="min-height:44px" data-st="bimp">Import backup</button></div><input type="file" id="bk-file" accept="application/json,.json" hidden></section>`;
 }
 function click(e) {
   const b = e.target.closest('[data-st]'); if (!b) return;
-  ({ 'tgt-': () => setTarget(prof.targetPerWeek - 1), 'tgt+': () => setTarget(prof.targetPerWeek + 1), tog: toggle, testn: () => show('FitFlow test', 'Reminders are working. See you at 07:00.'), testntfy: testNtfy,
+  ({ 'tgt-': () => setTarget(prof.targetPerWeek - 1), 'tgt+': () => setTarget(prof.targetPerWeek + 1), tog: toggle,
+    edittime: editTimeModal, savetime: saveTime, mclose: () => C.closeModal(),
+    testn: () => show('FitFlow test', `Reminders are working. See you at ${validTime(set.reminderTime)}.`), testntfy: testNtfy,
     bexp: exportAll, bimp: () => document.getElementById('bk-file').click() })[b.dataset.st]?.();
+}
+function editTimeModal() {
+  const cur = validTime(set.reminderTime);
+  C.modal(`<div class="flex justify-between items-center mb-3"><h3 class="text-lg font-bold">Reminder time</h3><button type="button" class="btn btn-ghost" style="min-height:40px" data-st="mclose">Cancel</button></div>
+  <p class="muted text-sm mb-3">Choose when FitFlow should send your daily workout reminder on scheduled training days.</p>
+  <input id="rem-time" type="time" value="${esc(cur)}" class="mb-4" style="min-height:48px;font-size:16px;color-scheme:dark">
+  <button type="button" class="btn btn-primary w-full" data-st="savetime">Save time</button>`);
+}
+function saveTime() {
+  const v = document.getElementById('rem-time')?.value?.trim();
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) return C.toast('Pick a valid time');
+  if (set.reminderTime !== v) {
+    set.reminderTime = v;
+    lset('ntfySent', {});
+    saveSet();
+    if (set.notify7am) { check(); ntfySchedule(); }
+  }
+  C.closeModal();
+  C.render();
+  C.toast(`Reminder set for ${v}`);
 }
 function setTarget(n) { prof.targetPerWeek = Math.min(7, Math.max(1, n)); saveProf(); C.render() }
 async function toggle() {
@@ -54,23 +77,29 @@ async function toggle() {
   set.notify7am = !set.notify7am; saveSet(); if (set.notify7am) { regPeriodic(); ntfySchedule() } check(); C.render();
 }
 
-// ---------- 07:00 reminder ----------
+// ---------- scheduled reminder ----------
 const routineFor = d => { const id = C.S.schedule[SUN[d.getDay()]]; return C.S.routines.find(r => r.id === id) };
 async function show(title, body, tag = 'morning') { try { if (window.Notification && Notification.permission === 'default') await Notification.requestPermission();
   const reg = await navigator.serviceWorker.ready; await reg.showNotification(title, { body, tag, icon: 'icons/icon.svg', vibrate: [150, 80, 150] }) } catch { C.toast('Could not show a notification here') } }
 async function writeReminder() {   // snapshot for the service worker (it cannot read localStorage)
   const days = {}; for (const [i, k] of SUN.entries()) { const r = C.S.routines.find(r => r.id === C.S.schedule[k]); if (r) days[k] = { name: r.name, min: C.estMin(r), n: r.exercises.length } }
-  const v = JSON.stringify({ enabled: set.notify7am, days }); if (v !== ls('reminderSnap', '')) { lset('reminderSnap', v); try { await kv('readwrite', 'reminder', JSON.parse(v)) } catch { } } }
+  const v = JSON.stringify({ enabled: set.notify7am, time: validTime(set.reminderTime), days }); if (v !== ls('reminderSnap', '')) { lset('reminderSnap', v); try { await kv('readwrite', 'reminder', JSON.parse(v)) } catch { } } }
 async function check() {
   try { await writeReminder(); if (!set.notify7am || !window.Notification || Notification.permission !== 'granted') return; ntfySchedule();
-    const n = new Date(), h = n.getHours(), today = iso(n); if (h < 7 || h >= 11) return; if (await kv('readonly', 'lastReminder') === today) return;
+    const n = new Date(), today = iso(n);
+    const [hh, mm] = validTime(set.reminderTime).split(':').map(Number);
+    const target = hh * 60 + mm, nowMin = n.getHours() * 60 + n.getMinutes();
+    const diff = (nowMin - target + 1440) % 1440;
+    if (diff >= 240) return;
+    if (await kv('readonly', 'lastReminder') === today) return;
     const r = routineFor(n); if (!r || C.S.history.some(x => x.date === today)) return; await kv('readwrite', 'lastReminder', today);
     show(`Today: ${r.name}`, `~${C.estMin(r)} min · ${r.exercises.length} exercises. Let's go!`) } catch { } }
 const regPeriodic = () => navigator.serviceWorker?.ready.then(r => r.periodicSync?.register('morning-reminder', { minInterval: 6 * 36e5 })).catch(() => { });
-// ntfy.sh: schedule server-side delivery at 07:00 for the next 3 mornings, so it arrives even if the browser is closed.
+// ntfy.sh: schedule server-side delivery at the chosen time for the next 3 days, so it arrives even if the browser is closed.
 async function ntfySchedule() {
   const t = set.ntfyTopic.trim(); if (!t || !set.notify7am || !navigator.onLine) return; const sent = ls('ntfySent', {}), now = new Date();
-  for (let i = 0; i < 3; i++) { const d = new Date(now); d.setDate(d.getDate() + i); d.setHours(7, 0, 0, 0); const k = iso(d); if (d <= now || sent[k]) continue; const r = routineFor(d); if (!r) continue;
+  const [hh, mm] = validTime(set.reminderTime).split(':').map(Number);
+  for (let i = 0; i < 3; i++) { const d = new Date(now); d.setDate(d.getDate() + i); d.setHours(hh, mm, 0, 0); const k = iso(d); if (d <= now || sent[k]) continue; const r = routineFor(d); if (!r) continue;
     try { const res = await fetch('https://ntfy.sh/' + encodeURIComponent(t), { method: 'POST', body: `${r.name} · ~${C.estMin(r)} min · ${r.exercises.length} exercises`, headers: { Title: 'Time to train', Tags: 'muscle', At: String(Math.floor(d / 1000)) } }); if (res.ok) sent[k] = 1 } catch { } }
   for (const k of Object.keys(sent)) if (k < iso(new Date(now - 864e5))) delete sent[k]; lset('ntfySent', sent);
 }
