@@ -21,7 +21,7 @@ function click(e){const b=e.target.closest('[data-pl]');if(!b)return;const i=+b.
 
 function input(e){const t=e.target;
  if(t.id==='pq'){pk.q=t.value;return drawList()}
- if(t.dataset.sd!==undefined){C.S.schedule[t.dataset.sd]=t.value||null;return C.save('schedule')}
+ if(t.dataset.sd!==undefined){C.S.schedule[t.dataset.sd]=t.value||null;C.save('schedule');return C.render()}
  if(t.dataset.d&&draft){draft[t.dataset.d]=t.value;return}
  if(t.dataset.f&&draft){const x=draft.exercises[+t.dataset.i];x[t.dataset.f]=t.type==='number'?+t.value:t.value;
   if(t.dataset.f==='cue')setCue(x.exId,t.value);

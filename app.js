@@ -50,8 +50,8 @@ const views = {
       :`<h2 class="text-xl font-bold">Rest day</h2><p class="muted text-sm mt-1">Nothing scheduled today. You can still run any routine.</p>`}
       <button class="btn btn-ghost w-full mt-3" id="any"><i data-lucide="list-plus"></i>Start any routine</button></section>
      <section class="glass p-4 mt-5"><div class="flex justify-between mb-2"><b>This week</b><span class="muted text-sm">${wk.filter(done).length} done</span></div>
-      <div class="flex gap-1">${DAYS.map((d,i)=>{const rr=routine(S.schedule[d]);return `<button class="day ${i===t?'today':''}" data-day="${i}"><span class="muted">${LBL[i]}</span>
-       <span class="dot ${done(wk[i])?'done':''}">${done(wk[i])?'<i data-lucide="check" width="16"></i>':''}</span><span class="text-[10px] muted truncate w-full text-center">${rr?rr.name+' · '+estMin(rr)+'m':'Rest'}</span></button>`}).join('')}</div></section></div>`;
+      <div class="week-strip">${DAYS.map((d,i)=>{const rr=routine(S.schedule[d]);return `<button class="day ${i===t?'today':''}" data-day="${i}"><span class="muted">${LBL[i]}</span>
+       <span class="dot ${done(wk[i])?'done':''}">${done(wk[i])?'<i data-lucide="check" width="16"></i>':''}</span><span class="text-[11px] muted truncate w-full text-center">${rr?rr.name+' · '+estMin(rr)+'m':'Rest'}</span></button>`}).join('')}</div></section></div>`;
   },
   workouts:()=>planner.workoutsView(),
   progress:()=>`<div class="enter"><h1 class="text-2xl font-bold mb-4">Progress</h1><div class="glass p-5"><p class="muted">Charts and PR history arrive in Step 4. Finish a workout to see data here.</p></div></div>`,
@@ -64,6 +64,7 @@ const views = {
 function render(){
   $('#view').innerHTML = views[S.tab]();
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===S.tab));
+  if(S.tab==='home') document.querySelector('.week-strip .today')?.scrollIntoView({inline:'center',block:'nearest'});
   icons();
 }
 
@@ -158,20 +159,75 @@ function authScreen(){
 // ---------- cloud sync (Firestore; queued offline by persistence) ----------
 const COL={history:'history',routines:'routines',custom:'customExercises',cues:'cues'};
 const docs=k=>k==='routines'?S.routines:k==='history'?S.history:k==='custom'?exdb.state.custom:Object.entries(exdb.state.cues).map(([id,text])=>({id,text}));
-function save(k,list){ if(k==='routines'||k==='schedule'||k==='history')LS.set(k,S[k]); else exdb.persist();
-  if(!S.user||!fb.db)return; const {doc,setDoc}=fb.m,b=`users/${S.user.uid}`;
-  try{ if(k==='schedule')setDoc(doc(fb.db,b+'/schedule/main'),S.schedule); else (list||docs(k)).forEach(d=>setDoc(doc(fb.db,`${b}/${COL[k]}/${d.id}`),d)); }catch(e){console.warn(e)} }
-function remove(id){ if(S.user&&fb.db){const {doc,deleteDoc}=fb.m; deleteDoc(doc(fb.db,`users/${S.user.uid}/routines/${id}`)).catch(console.warn)} }
-let unsubs=[]; const seen={};
-function listen(){ unsubs.forEach(f=>f()); unsubs=[]; const {collection,doc,onSnapshot}=fb.m,b=`users/${S.user.uid}`;
-  const col=(k,name,apply)=>unsubs.push(onSnapshot(collection(fb.db,`${b}/${name}`),s=>{
-    if(s.empty){ if(!s.metadata.fromCache){ seen[k]?apply([]):save(k) } } else apply(s.docs.map(d=>d.data()));
-    if(!s.metadata.fromCache)seen[k]=1; if(!document.querySelector('#player'))render(); }));
-  col('routines','routines',v=>{S.routines=v;LS.set('routines',v)});
+let syncWarned=false;
+const onSyncErr=e=>{ console.warn('Sync error:',e); if(!syncWarned && e?.code==='permission-denied'){ syncWarned=true; toast('Cloud sync blocked: publish Firestore Rules in Firebase Console'); } };
+
+function save(k,list){
+  if(k==='routines'||k==='schedule'||k==='history') LS.set(k,S[k]); else exdb.persist();
+  if(!S.user||!fb.db) return;
+  const {doc,setDoc}=fb.m, b=`users/${S.user.uid}`;
+  if(k==='schedule') setDoc(doc(fb.db,b+'/schedule/main'),S.schedule).catch(onSyncErr);
+  else (list||docs(k)).forEach(d=>setDoc(doc(fb.db,`${b}/${COL[k]}/${d.id}`),d).catch(onSyncErr));
+}
+function remove(id){ if(S.user&&fb.db){const {doc,deleteDoc}=fb.m; deleteDoc(doc(fb.db,`users/${S.user.uid}/routines/${id}`)).catch(onSyncErr)} }
+
+const isDefaultSched = sc => sc && sc.mon==='r1' && !sc.tue && sc.wed==='r2' && !sc.thu && !sc.fri && !sc.sat && !sc.sun;
+let unsubs=[], seen={};
+function listen(){
+  unsubs.forEach(f=>f()); unsubs=[]; seen={};
+  const {collection,doc,onSnapshot}=fb.m, b=`users/${S.user.uid}`;
+
+  const col=(k,name,apply,mergeFirst)=>unsubs.push(onSnapshot(collection(fb.db,`${b}/${name}`),s=>{
+    const cloud=s.docs.map(d=>d.data());
+    if(!seen[k] && mergeFirst){
+      if(s.empty){ if(!s.metadata.fromCache) save(k); }
+      else mergeFirst(cloud);
+    } else {
+      if(s.empty){ if(!s.metadata.fromCache){ seen[k]?apply([]):save(k) } }
+      else apply(cloud);
+    }
+    if(!s.metadata.fromCache) seen[k]=1;
+    if(!document.querySelector('#player')) render();
+  },onSyncErr));
+
+  col('routines','routines',
+    v=>{ S.routines=v; LS.set('routines',v); },
+    cloud=>{
+      const map=new Map(cloud.map(r=>[r.id,r]));
+      const toPush=[];
+      for(const r of S.routines){
+        const c=map.get(r.id);
+        if(!c && r.id!=='r1' && r.id!=='r2'){ map.set(r.id,r); toPush.push(r); }
+        else if(c && (r.updatedAt||0)>(c.updatedAt||0)){ map.set(r.id,r); toPush.push(r); }
+      }
+      S.routines=[...map.values()]; LS.set('routines',S.routines);
+      if(toPush.length) save('routines',toPush);
+    }
+  );
   col('history','history',v=>{S.history=v.sort((x,y)=>y.endedAt-x.endedAt);LS.set('history',S.history)});
-  col('custom','customExercises',v=>{exdb.state.custom=v;exdb.persist();exdb.reloadCustom()});
+  col('custom','customExercises',
+    v=>{exdb.state.custom=v;exdb.persist();exdb.reloadCustom()},
+    cloud=>{
+      const map=new Map(cloud.map(x=>[x.id,x]));
+      const toPush=[];
+      for(const x of exdb.state.custom) if(!map.has(x.id)){ map.set(x.id,x); toPush.push(x); }
+      exdb.state.custom=[...map.values()]; exdb.persist(); exdb.reloadCustom();
+      if(toPush.length) save('custom',toPush);
+    }
+  );
   col('cues','cues',v=>{exdb.state.cues=Object.fromEntries(v.map(d=>[d.id,d.text]));exdb.persist()});
-  unsubs.push(onSnapshot(doc(fb.db,b+'/schedule/main'),s=>{ if(s.exists()){S.schedule=s.data();LS.set('schedule',S.schedule);render()} else if(!s.metadata.fromCache)save('schedule') })); }
+
+  unsubs.push(onSnapshot(doc(fb.db,b+'/schedule/main'),s=>{
+    if(s.exists()){
+      const cloud=s.data();
+      if(!seen.schedule && isDefaultSched(cloud) && !isDefaultSched(S.schedule)) save('schedule');
+      else { S.schedule=cloud; LS.set('schedule',S.schedule); }
+      if(!s.metadata.fromCache) seen.schedule=1;
+      if(!document.querySelector('#player')) render();
+    } else if(!s.metadata.fromCache) save('schedule');
+  },onSyncErr));
+}
+
 planner.init({S,modal,closeModal,toast,render,icons,estMin,save,remove});
 player.init({S,modal,closeModal,toast,render,icons,estMin,save});
 

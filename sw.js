@@ -1,4 +1,4 @@
-const V = 'fitflow-v5', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json','icons/icon.svg','data/exercises.json',
+const V = 'fitflow-v6', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json','icons/icon.svg','data/exercises.json',
  'exercises-db.js','planner.js','workout-player.js','analytics.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
  ...['app','auth','firestore'].map(n => `https://www.gstatic.com/firebasejs/10.12.2/firebase-${n}.js`)];
