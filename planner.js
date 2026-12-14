@@ -2,16 +2,26 @@ import { loadExercises, search, getEx, addCustom, cueFor, setCue, thumb, MUSCLES
 const DAYS=['mon','tue','wed','thu','fri','sat','sun'],LBL=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 let C,draft,pk={q:'',m:'',e:'',s:'',mode:'add',limit:60};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tx=(name,muscle,tracking,sets,reps,weight,restSec,durationSec=0)=>({exId:name.toLowerCase().replace(/\W+/g,'-'),name,muscle,tracking,sets,reps,weight,restSec,durationSec,warmup:0,linkNext:false,cue:''});
+const TEMPLATES=[
+ {name:'Push Day',type:'Strength',exercises:[tx('Bench Press','Chest','weighted_reps',4,8,60,150),tx('Incline Dumbbell Press','Chest','weighted_reps',3,10,20,120),tx('Dumbbell Shoulder Press','Shoulders','weighted_reps',3,10,15,90),tx('Lateral Raises','Shoulders','weighted_reps',3,15,8,60),tx('Tricep Pushdowns','Arms','weighted_reps',3,12,20,60)]},
+ {name:'Pull Day',type:'Strength',exercises:[tx('Deadlift','Back','weighted_reps',3,5,100,180),tx('Pull-Ups','Back','bodyweight_reps',3,8,0,120),tx('Barbell Rows','Back','weighted_reps',3,10,50,120),tx('Face Pulls','Shoulders','weighted_reps',3,15,15,60),tx('Dumbbell Bicep Curls','Arms','weighted_reps',3,12,12,60)]},
+ {name:'Leg Day',type:'Strength',exercises:[tx('Barbell Squats','Legs','weighted_reps',4,8,70,180),tx('Romanian Deadlift','Legs','weighted_reps',3,10,60,120),tx('Leg Press','Legs','weighted_reps',3,12,100,90),tx('Leg Curls','Legs','weighted_reps',3,12,30,60),tx('Standing Calf Raises','Legs','weighted_reps',4,15,40,60)]},
+ {name:'Upper Body',type:'Strength',exercises:[tx('Bench Press','Chest','weighted_reps',4,8,60,150),tx('Barbell Rows','Back','weighted_reps',4,8,50,120),tx('Overhead Press','Shoulders','weighted_reps',3,10,35,120),tx('Lat Pulldowns','Back','weighted_reps',3,10,45,90),tx('Lateral Raises','Shoulders','weighted_reps',3,15,8,60)]},
+ {name:'Full Body',type:'Strength',exercises:[tx('Barbell Squats','Legs','weighted_reps',3,8,60,150),tx('Bench Press','Chest','weighted_reps',3,8,50,150),tx('Barbell Rows','Back','weighted_reps',3,10,45,120),tx('Dumbbell Shoulder Press','Shoulders','weighted_reps',3,10,14,90),tx('Plank','Core','timed',3,0,0,45,45)]}
+];
+
 export const init=ctx=>{C=ctx;document.addEventListener('click',click);document.addEventListener('input',input);document.addEventListener('change',e=>{if(e.target.id==='pcue')C.save('cues')});loadExercises()};
 export const workoutsView=()=>`<div class="enter"><div class="flex justify-between items-center mb-4"><h1 class="text-2xl font-bold">Workouts</h1><button class="btn btn-primary" style="min-height:44px" data-pl="new"><i data-lucide="plus"></i>New</button></div>
-<div class="flex gap-2 mb-4"><button class="btn btn-ghost flex-1" data-pl="sched">Weekly schedule</button><button class="btn btn-ghost flex-1" data-pl="lib">Exercise library</button></div>
-${C.S.routines.length?C.S.routines.map(r=>`<div class="glass p-4 mb-3"><div class="flex justify-between"><div><b>${esc(r.name)}</b><p class="muted text-sm">${esc(r.type)} · ~${C.estMin(r)} min · ${r.exercises.length} exercises</p></div></div>
-<div class="flex gap-2 mt-3"><button class="btn btn-primary flex-1" style="min-height:44px" data-start="${r.id}">Start</button><button class="btn btn-ghost" style="min-height:44px" data-pl="edit" data-id="${r.id}">Edit</button><button class="btn btn-ghost" style="min-height:44px" data-share="${r.id}" aria-label="Share routine"><i data-lucide="share-2"></i></button><button class="btn btn-ghost" style="min-height:44px" data-pl="del" data-id="${r.id}">Delete</button></div></div>`).join(''):'<div class="glass p-5 muted">No routines yet. Tap New to build one.</div>'}</div>`;
+<div class="flex gap-2 mb-4"><button class="btn btn-ghost flex-1" style="padding:0 10px;font-size:13px" data-pl="sched">Schedule</button><button class="btn btn-ghost flex-1" style="padding:0 10px;font-size:13px" data-pl="tpl">Templates</button><button class="btn btn-ghost flex-1" style="padding:0 10px;font-size:13px" data-pl="lib">Library</button></div>
+${C.S.routines.length?C.S.routines.map(r=>`<div class="glass p-4 mb-3"><div class="flex justify-between items-start gap-2"><div class="min-w-0"><b>${esc(r.name)}</b><p class="muted text-sm">${esc(r.type)} · ~${C.estMin(r)} min · ${r.exercises.length} exercises</p></div>${r.shared?`<span class="pill shrink-0" style="color:var(--cyan);background:rgba(34,211,238,.12)"><i data-lucide="share-2" width="12" height="12"></i>Shared</span>`:''}</div>
+<div class="flex gap-2 mt-3"><button class="btn btn-primary flex-1" style="min-height:44px" data-start="${r.id}">Start</button><button class="btn btn-ghost" style="min-height:44px" data-pl="edit" data-id="${r.id}">Edit</button><button class="btn btn-ghost" style="min-height:44px" data-share="${r.id}" aria-label="Share routine"><i data-lucide="share-2"></i></button><button class="btn btn-ghost" style="min-height:44px" data-pl="del" data-id="${r.id}">Delete</button></div></div>`).join(''):'<div class="glass p-5 muted">No routines yet. Tap New or Templates to start.</div>'}</div>`;
 
 function click(e){const b=e.target.closest('[data-pl]');if(!b)return;const i=+b.dataset.i,id=b.dataset.id,v=b.dataset.v;
 ({new:()=>{draft={name:'',type:'Strength',exercises:[]};builder()},
  edit:()=>{draft=structuredClone(C.S.routines.find(r=>r.id===id));builder()},
  del:()=>{if(!confirm('Delete this routine?'))return;C.S.routines=C.S.routines.filter(r=>r.id!==id);for(const d of DAYS)if(C.S.schedule[d]===id)C.S.schedule[d]=null;C.save('routines');C.save('schedule');C.remove(id);C.render()},
+ tpl:templatesModal,addtpl:()=>addTemplate(i),
  mclose:()=>C.closeModal(),sched,lib:()=>picker('lib'),add:()=>picker('add'),back:()=>builder(),libback:()=>drawPicker(),
  close:()=>{C.closeModal();C.render()},
  link:()=>{const x=draft.exercises[i];x.linkNext=!x.linkNext;builder()},up:()=>mv(i,-1),down:()=>mv(i,1),rm:()=>{draft.exercises.splice(i,1);builder()},save,
@@ -27,6 +37,19 @@ function input(e){const t=e.target;
   if(t.dataset.f==='cue')setCue(x.exId,t.value);
   if(t.tagName==='SELECT'){if(t.value==='timed'&&!x.durationSec)x.durationSec=45;builder()}else{const el=document.getElementById('est');if(el)el.textContent='~'+C.estMin(draft)+' min'}return}
  if(t.id==='pcue')setCue(t.dataset.id,t.value)}
+
+// ---------- starter templates ----------
+function templatesModal(){
+ C.modal(`<div class="flex justify-between items-center mb-3"><h3 class="text-lg font-bold">Starter templates</h3><button class="btn btn-ghost" style="min-height:40px" data-pl="mclose">Close</button></div>
+ <p class="muted text-sm mb-3">Add a ready-made routine, then customize weights and sets anytime.</p>
+ ${TEMPLATES.map((t,i)=>`<div class="glass p-3 mb-2"><div class="flex justify-between items-center gap-2"><div class="min-w-0"><b>${esc(t.name)}</b><p class="muted text-xs">${esc(t.type)} · ~${C.estMin(t)} min · ${t.exercises.length} exercises</p></div><button class="btn btn-primary shrink-0" style="min-height:40px;padding:0 14px" data-pl="addtpl" data-i="${i}">Add</button></div>
+ <p class="muted text-xs mt-2 truncate">${t.exercises.map(x=>esc(x.name)).join(' · ')}</p></div>`).join('')}`);
+}
+function addTemplate(i){
+ const t=TEMPLATES[i];if(!t)return;
+ const r={...structuredClone(t),id:'r'+Date.now().toString(36),updatedAt:Date.now()};
+ C.S.routines.push(r);C.save('routines',[r]);C.closeModal();C.render();C.toast(`Added "${r.name}"`);
+}
 
 // ---------- routine builder ----------
 const num=(i,f,l,v)=>`<label class="text-[11px] muted">${l}<input type="number" inputmode="decimal" min="0" step="any" data-i="${i}" data-f="${f}" value="${v??0}" style="padding:0 8px;min-height:44px"></label>`;
@@ -54,7 +77,6 @@ async function picker(mode){await loadExercises();pk={q:'',m:'',e:'',s:'',mode,l
 const pf=()=>`<div class="row mb-2">${MUSCLES.map(m=>chip('chipm',m,m,pk.m===m)).join('')}</div>
  <div class="row mb-2">${chip('chipe','','Any',!pk.e)}${chip('chipe','bw','No equipment',pk.e==='bw')}${chip('chipe','gym','Gym equipment',pk.e==='gym')}</div>
  ${pk.e==='gym'?`<div class="row mb-2">${SUBS.map(s=>chip('chips',s,s,pk.s===s)).join('')}</div>`:''}`;
-// Filters/search/pagination update only #pfilters and #plist; the modal itself is never rebuilt, so it cannot jump.
 function refilter(keepFilters){pk.limit=60;if(!keepFilters){const f=document.getElementById('pfilters');if(f)f.innerHTML=pf()}drawList();const l=document.getElementById('plist');if(l)l.scrollTop=0}
 function drawPicker(){const lib=pk.mode==='lib';pk.limit=pk.limit||60;
  C.modal(`<div class="flex justify-between items-center mb-3"><h3 class="text-lg font-bold">${lib?'Exercise library':pk.mode==='swap'?'Swap exercise':'Add exercise'}</h3><button class="btn btn-ghost" style="min-height:40px" data-pl="${pk.mode==='add'?'back':lib?'close':'mclose'}">${pk.mode==='add'?'Back':lib?'Close':'Cancel'}</button></div>
