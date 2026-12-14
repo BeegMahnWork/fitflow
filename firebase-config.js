@@ -23,7 +23,7 @@
 ===================================================================== */
 
 // PASTE YOUR firebaseConfig HERE (Firebase console > Project settings > Your apps > Web)
-export firebaseConfig = {
+export const firebaseConfig = {
   apiKey: "AIzaSyCnxlqSmvcRyQ-ZkOOpc4o-1hnWR6PAdLE",
   authDomain: "fitflow-866dd.firebaseapp.com",
   projectId: "fitflow-866dd",
