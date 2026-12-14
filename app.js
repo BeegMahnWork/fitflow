@@ -3,6 +3,7 @@ import * as player from './workout-player.js';
 import * as exdb from './exercises-db.js';
 import * as analytics from './analytics.js';
 import * as settings from './settings.js';
+import * as friends from './friends.js';
 import { fb, initFirebase, signInGoogle, signInEmail, signUpEmail, resetPassword, signOutUser, onUser } from './firebase-config.js';
 const $ = s => document.querySelector(s), DAYS = ['mon','tue','wed','thu','fri','sat','sun'], LBL = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const TABS = ['home','workouts','progress','profile'];
@@ -172,7 +173,7 @@ const views = {
   home(){
     const t=todayIdx(), r=routine(S.schedule[DAYS[t]]), wk=weekDates(), done=d=>S.history.some(h=>h.date===d);
     const name = S.user?.displayName?.split(' ')[0] || S.user?.email?.split('@')[0] || 'there';
-    return `<div class="enter">
+    return `<div class="enter" style="padding-top:34px">
      <div class="flex items-center justify-between"><div><h1 class="text-2xl font-bold">Hello, ${esc(name)}</h1><p class="muted text-sm">Ready for today's session?</p></div>
       <div class="glass px-4 py-2 flex items-center gap-2"><span class="text-2xl">🔥</span><b class="text-xl">${settings.streak()}</b><span class="muted text-xs leading-tight">week<br>streak</span></div></div>
      <section class="glass p-5 mt-5" style="border-color:rgba(34,211,238,.35)">
@@ -186,12 +187,13 @@ const views = {
       <div class="week-strip">${DAYS.map((d,i)=>{const rr=routine(S.schedule[d]);return `<button class="day ${i===t?'today':''}" data-day="${i}"><span class="muted">${LBL[i]}</span>
        <span class="dot ${done(wk[i])?'done':''}">${done(wk[i])?'<i data-lucide="check" width="16"></i>':''}</span><span class="text-[11px] muted truncate w-full text-center">${rr?esc(rr.name)+' · '+estMin(rr)+'m':'Rest'}</span></button>`}).join('')}</div></section></div>`;
   },
-  workouts:()=>planner.workoutsView(),
-  progress:()=>analytics.progressView(),
-  profile:()=>`<div class="enter"><h1 class="text-2xl font-bold mb-4">Profile</h1><div class="glass p-5"><p class="muted text-sm">Account & Sync</p>
+  workouts:()=>`<div style="padding-top:34px">${planner.workoutsView()}</div>`,
+  progress:()=>`<div style="padding-top:34px">${analytics.progressView()}</div>`,
+  profile:()=>`<div class="enter" style="padding-top:34px"><h1 class="text-2xl font-bold mb-4">Profile</h1><div class="glass p-5"><p class="muted text-sm">Account & Sync</p>
     <b class="block mt-1">${esc(S.user ? (S.user.email || S.user.displayName) : 'Local mode (this device only)')}</b>
     ${S.user ? `<p class="muted text-xs mt-1">Signed in permanently · cloud sync active</p>` : ''}
     <button class="btn btn-ghost w-full mt-4" id="acct">${S.user ? 'Sign out' : 'Sign in to sync'}</button></div>
+    ${friends.profileFriendCard()}
     ${settings.profileSection()}</div>`
 };
 function render(){
@@ -344,6 +346,7 @@ const onSyncErr=e=>{ console.warn('Sync error:',e); if(!syncWarned && e?.code===
 
 function save(k,list){
   if(k==='routines'||k==='schedule'||k==='history') LS.set(k,S[k]); else exdb.persist();
+  if(k==='history') friends.syncPublicStats();
   if(!S.user||!fb.db) return;
   const {doc,setDoc}=fb.m, b=`users/${S.user.uid}`;
   if(k==='schedule') setDoc(doc(fb.db,b+'/schedule/main'),S.schedule).catch(onSyncErr);
@@ -384,7 +387,7 @@ function listen(){
       if(toPush.length) save('routines',toPush);
     }
   );
-  col('history','history',v=>{S.history=v.sort((x,y)=>y.endedAt-x.endedAt);LS.set('history',S.history)});
+  col('history','history',v=>{S.history=v.sort((x,y)=>y.endedAt-x.endedAt);LS.set('history',S.history);friends.syncPublicStats()});
   col('custom','customExercises',
     v=>{exdb.state.custom=v;exdb.persist();exdb.reloadCustom()},
     cloud=>{
@@ -412,6 +415,7 @@ planner.init({S,modal,closeModal,toast,render,icons,estMin,save,remove,shareRout
 player.init({S,modal,closeModal,toast,render,icons,estMin,save});
 analytics.init({S,modal,closeModal,toast,render,icons});
 settings.init({S,modal,closeModal,toast,render,icons,estMin,save});
+friends.init({S,modal,closeModal,toast,render,icons});
 
 // ---------- boot ----------
 if('serviceWorker' in navigator){
@@ -427,6 +431,7 @@ if('serviceWorker' in navigator){
 }
 navigator.serviceWorker?.addEventListener('message',e=>{ if(e.data?.type==='notif-action') console.log('notif action',e.data.action); });
 readImportParam();
+friends.readFriendParam();
 render();
 if (S.mode) showPendingImport();
 fbInitPromise = initFirebase().then(ok=>{
