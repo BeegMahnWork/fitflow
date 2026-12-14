@@ -1,33 +1,32 @@
-const V = 'fitflow-v9', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json','icons/icon.svg','data/exercises.json',
- 'exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js'];
+const V = 'fitflow-v9', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
+ 'icons/icon.svg','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png','icons/apple-touch-icon.png',
+ 'data/exercises.json','exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
  ...['app','auth','firestore'].map(n => `https://www.gstatic.com/firebasejs/10.12.2/firebase-${n}.js`)];
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(V);
-  await Promise.allSettled(CORE.map(u => c.add(u)));                       // missing files (not built yet) are skipped
+  await Promise.allSettled(CORE.map(u => c.add(u)));
   await Promise.allSettled(CDN.map(u => fetch(u, {mode:'no-cors'}).then(r => c.put(u, r))));
   self.skipWaiting();
 })()));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || /firestore\.googleapis|identitytoolkit|securetoken|googleapis\.com\/(?!css)/.test(u.href)) return; // let Firebase handle its own traffic
+  if (e.request.method !== 'GET' || /firestore\.googleapis|identitytoolkit|securetoken|googleapis\.com\/(?!css)/.test(u.href)) return;
   e.respondWith(caches.match(e.request, {ignoreSearch:true}).then(hit => {
     const net = fetch(e.request).then(r => { if (r && (r.ok || r.type === 'opaque')) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); } return r; }).catch(() => hit);
-    return hit || net;                                                      // cache-first, refresh in background
+    return hit || net;
   }));
 });
-// Notification actions
 self.addEventListener('message', e => { if (e.data?.type === 'notify') self.registration.showNotification(e.data.title, e.data.opts || {}); });
 self.addEventListener('notificationclick', e => {
   e.notification.close(); const act = e.action || 'open';
   e.waitUntil(clients.matchAll({type:'window', includeUncontrolled:true}).then(cs => {
     cs.forEach(c => c.postMessage({type:'notif-action', action: act}));
-    if (!cs.length) return clients.openWindow('./');                      // app closed: reopen, state restores from localStorage
-    if (act === 'open') return cs[0].focus();                              // Next/Skip stay in the background
+    if (!cs.length) return clients.openWindow('./');
+    if (act === 'open') return cs[0].focus();
   }));
 });
-// ---- 07:00 reminder via Periodic Background Sync (Chromium installed PWAs; best effort) ---
 const kv = (m, k, v) => new Promise((res, rej) => { const o = indexedDB.open('ff', 1); o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => rej(o.error);
   o.onsuccess = () => { const s = o.result.transaction('kv', m).objectStore('kv'), r = m === 'readonly' ? s.get(k) : s.put(v, k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) } });
 self.addEventListener('periodicsync', e => { if (e.tag !== 'morning-reminder') return; e.waitUntil((async () => {
