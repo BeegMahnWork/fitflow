@@ -128,6 +128,7 @@ function showPendingImport() {
       id: 'r' + Date.now().toString(36),
       name: data.name.slice(0, 60),
       type: data.type || 'Strength',
+      shared: true,
       updatedAt: Date.now(),
       exercises: data.exercises.map(e => ({
         exId: String(e.exId || e.name.toLowerCase().replace(/\W+/g, '-')),
@@ -381,7 +382,17 @@ analytics.init({S,modal,closeModal,toast,render,icons});
 settings.init({S,modal,closeModal,toast,render,icons,estMin,save});
 
 // ---------- boot ----------
-if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
+if('serviceWorker' in navigator){
+  let reloaded=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(reloaded||document.querySelector('#player')) return;
+    reloaded=true; location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg=>{
+    reg.update().catch(()=>{});
+    document.addEventListener('visibilitychange',()=>{ if(!document.hidden) reg.update().catch(()=>{}); });
+  }).catch(console.warn);
+}
 navigator.serviceWorker?.addEventListener('message',e=>{ if(e.data?.type==='notif-action') console.log('notif action',e.data.action); });
 readImportParam();
 render();
