@@ -1,4 +1,4 @@
-const V = 'fitflow-v12', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
+const V = 'fitflow-v13', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
  'icons/icon.svg','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png','icons/apple-touch-icon.png',
  'data/exercises.json','exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
@@ -12,19 +12,28 @@ self.addEventListener('install', e => e.waitUntil((async () => {
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || /firestore\.googleapis|identitytoolkit|securetoken|googleapis\.com\/(?!css)/.test(u.href)) return;
-  const isLocalCode = u.origin === location.origin && !/\/(icons|data)\//.test(u.pathname);
-  if (isLocalCode) {
-    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
-      if (r && r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); }
-      return r;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+  if (e.request.method !== 'GET') return;
+  if (u.origin !== location.origin) {
+    if (CDN.includes(u.href)) {
+      e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => {
+        if (r && (r.ok || r.type === 'opaque')) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); }
+        return r;
+      })));
+    }
     return;
   }
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => {
-    const net = fetch(e.request).then(r => { if (r && (r.ok || r.type === 'opaque')) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); } return r; }).catch(() => hit);
-    return hit || net;
-  }));
+  const isAsset = /\/(icons|data)\//.test(u.pathname);
+  if (isAsset) {
+    e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => hit || fetch(e.request).then(r => {
+      if (r && r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); }
+      return r;
+    })));
+    return;
+  }
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
+    if (r && r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); }
+    return r;
+  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
 });
 self.addEventListener('message', e => { if (e.data?.type === 'notify') self.registration.showNotification(e.data.title, e.data.opts || {}); });
 self.addEventListener('notificationclick', e => {
