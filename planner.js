@@ -33,8 +33,14 @@ function input(e){const t=e.target;
  if(t.id==='pq'){pk.q=t.value;return refilter(1)}
  if(t.dataset.sd!==undefined){C.S.schedule[t.dataset.sd]=t.value||null;C.save('schedule');C.render();return}
  if(t.dataset.d&&draft){draft[t.dataset.d]=t.value;return}
- if(t.dataset.f&&draft){const x=draft.exercises[+t.dataset.i];x[t.dataset.f]=t.type==='number'?+t.value:t.value;
-  if(t.dataset.f==='cue')setCue(x.exId,t.value);
+ if(t.dataset.f&&draft){const idx=+t.dataset.i,x=draft.exercises[idx],f=t.dataset.f;
+  if(f==='durMin'||f==='durSec'){
+    const mEl=document.querySelector(`[data-i="${idx}"][data-f="durMin"]`),sEl=document.querySelector(`[data-i="${idx}"][data-f="durSec"]`);
+    x.durationSec=Math.max(0,Math.floor(+mEl?.value||0))*60+Math.max(0,Math.floor(+sEl?.value||0));
+  } else {
+    x[f]=t.type==='number'?+t.value:t.value;
+  }
+  if(f==='cue')setCue(x.exId,t.value);
   if(t.tagName==='SELECT'){if(t.value==='timed'&&!x.durationSec)x.durationSec=45;builder()}else{const el=document.getElementById('est');if(el)el.textContent='~'+C.estMin(draft)+' min'}return}
  if(t.id==='pcue')setCue(t.dataset.id,t.value)}
 
@@ -52,15 +58,16 @@ function addTemplate(i){
 }
 
 // ---------- routine builder ----------
-const num=(i,f,l,v)=>`<label class="text-[11px] muted">${l}<input type="number" inputmode="decimal" min="0" step="any" data-i="${i}" data-f="${f}" value="${v??0}" style="padding:0 8px;min-height:44px"></label>`;
+const num=(i,f,l,v,max)=>`<label class="text-[11px] muted">${l}<input type="number" inputmode="${f==='weight'?'decimal':'numeric'}" min="0"${max!=null?` max="${max}"`:''} step="${f==='weight'?'any':'1'}" data-i="${i}" data-f="${f}" value="${v??0}" style="padding:0 8px;min-height:44px"></label>`;
 function builder(){const st=document.querySelector('.sheet')?.scrollTop||0;
  C.modal(`<div class="flex justify-between items-center mb-3"><h3 class="text-lg font-bold">${draft.id?'Edit':'New'} routine</h3><span class="flex items-center gap-2">${draft.id?`<button class="chip" style="min-height:34px" data-share="${draft.id}"><i data-lucide="share-2" width="14" height="14"></i> Share</button>`:''}<span class="pill" id="est">~${C.estMin(draft)} min</span></span></div>
  <input data-d="name" placeholder="Routine name (e.g. Push Day)" value="${esc(draft.name)}" class="mb-2" maxlength="40"><input data-d="type" placeholder="Type (Strength, Core, Cardio…)" value="${esc(draft.type)}" class="mb-4" maxlength="20">
- ${draft.exercises.map((x,i)=>`<div class="glass p-3 mb-3" ${x.linkNext||draft.exercises[i-1]?.linkNext?'style="border-left:3px solid var(--violet)"':''}><div class="flex items-center gap-3">${thumb(getEx(x.exId)||{muscle:x.muscle})}<div class="flex-1 min-w-0"><b class="block truncate">${esc(x.name)}</b>
+ ${draft.exercises.map((x,i)=>{const dMin=Math.floor((x.durationSec||0)/60),dSec=(x.durationSec||0)%60;
+  return `<div class="glass p-3 mb-3" ${x.linkNext||draft.exercises[i-1]?.linkNext?'style="border-left:3px solid var(--violet)"':''}><div class="flex items-center gap-3">${thumb(getEx(x.exId)||{muscle:x.muscle})}<div class="flex-1 min-w-0"><b class="block truncate">${esc(x.name)}</b>
  <select data-i="${i}" data-f="tracking" class="mt-1">${Object.entries(TRACK).map(([k,l])=>`<option value="${k}" ${k===x.tracking?'selected':''}>${l}</option>`).join('')}</select></div>
  <div class="flex flex-col"><button data-pl="up" data-i="${i}" class="px-2">▲</button><button data-pl="down" data-i="${i}" class="px-2">▼</button></div><button data-pl="rm" data-i="${i}" class="px-2 text-lg">✕</button></div>
- <div class="grid grid-cols-3 gap-2 mt-3">${num(i,'sets','Sets',x.sets)}${x.tracking==='timed'?num(i,'durationSec','Secs',x.durationSec):num(i,'reps','Reps',x.reps)}${x.tracking==='weighted_reps'?num(i,'weight','kg',x.weight):''}${num(i,'restSec','Rest (s)',x.restSec)}${x.tracking!=='timed'?num(i,'warmup','Warm-up sets',x.warmup||0):''}</div>
- <input data-i="${i}" data-f="cue" placeholder="1-line cue (e.g. bench notch 3)" value="${esc(x.cue)}" maxlength="80" class="mt-2">${i<draft.exercises.length-1&&x.tracking!=='timed'&&draft.exercises[i+1].tracking!=='timed'?`<button class="chip mt-2 ${x.linkNext?'on':''}" data-pl="link" data-i="${i}">🔗 Superset with next</button>`:''}</div>`).join('')}
+ <div class="grid grid-cols-3 gap-2 mt-3">${num(i,'sets','Sets',x.sets)}${x.tracking==='timed'?num(i,'durMin','Min',dMin)+num(i,'durSec','Sec',dSec,59):num(i,'reps','Reps',x.reps)}${x.tracking==='weighted_reps'?num(i,'weight','kg',x.weight):''}${num(i,'restSec','Rest (s)',x.restSec)}${x.tracking!=='timed'?num(i,'warmup','Warm-up sets',x.warmup||0):''}</div>
+ <input data-i="${i}" data-f="cue" placeholder="1-line cue (e.g. bench notch 3)" value="${esc(x.cue)}" maxlength="80" class="mt-2">${i<draft.exercises.length-1&&x.tracking!=='timed'&&draft.exercises[i+1].tracking!=='timed'?`<button class="chip mt-2 ${x.linkNext?'on':''}" data-pl="link" data-i="${i}">🔗 Superset with next</button>`:''}</div>`}).join('')}
  <button class="btn btn-ghost w-full mb-3" data-pl="add"><i data-lucide="plus"></i>Add exercise</button>
  <div class="flex gap-2"><button class="btn btn-ghost flex-1" data-pl="close">Cancel</button><button class="btn btn-primary flex-1" data-pl="save">Save routine</button></div>`);
  document.querySelector('.sheet').scrollTop=st}
