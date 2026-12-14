@@ -2,6 +2,7 @@ import { getEx, cueFor, setCue, thumb } from './exercises-db.js';
 import { pickFor } from './planner.js';
 import { summaryChart } from './analytics.js';
 import { getRestMode } from './settings.js';
+import { notifyFriendsOfPRs } from './friends.js';
 let C, W = null, tick = null, lock = null, actx = null, mute = localStorage.getItem('ff:mute') === '1';
 const $ = s => document.querySelector(s), mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const fmtDur = s => s >= 60 ? `${Math.floor(s / 60)}m${s % 60 ? ' ' + (s % 60) + 's' : ''}` : `${s}s`;
@@ -175,6 +176,7 @@ function finish() {
   const now = Date.now(), res = W.results.filter(Boolean), prev = C.S.history.find(h => h.routineId === W.rid);
   const entry = { id: 'h' + now.toString(36), date: iso(new Date()), routineId: W.rid, routineName: W.name, startedAt: W.startedAt, endedAt: now, actualSec: Math.round((now - W.startedAt) / 1000), estSec: W.estSec, exercises: res, prs: findPRs(res) };
   W.prevTot = prev ? tot(prev) : null; W.prevEx = prev ? prev.exercises : null; W.entry = entry; W.phase = 'done'; C.S.history.unshift(entry); C.save('history', [entry]);
+  if (entry.prs?.length) notifyFriendsOfPRs(entry.prs);
   unwake(); persist(); draw(); notify();
 }
 let sumView = 'stats';
