@@ -1,19 +1,27 @@
-const V = 'fitflow-v11', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
+const V = 'fitflow-v12', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
  'icons/icon.svg','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png','icons/apple-touch-icon.png',
  'data/exercises.json','exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
  ...['app','auth','firestore'].map(n => `https://www.gstatic.com/firebasejs/10.12.2/firebase-${n}.js`)];
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(V);
-  await Promise.allSettled(CORE.map(u => c.add(u)));
-  await Promise.allSettled(CDN.map(u => fetch(u, {mode:'no-cors'}).then(r => c.put(u, r))));
+  await Promise.allSettled(CORE.map(u => c.add(new Request(u, { cache: 'no-cache' }))));
+  await Promise.allSettled(CDN.map(u => fetch(u, { mode: 'no-cors' }).then(r => c.put(u, r))));
   self.skipWaiting();
 })()));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || /firestore\.googleapis|identitytoolkit|securetoken|googleapis\.com\/(?!css)/.test(u.href)) return;
-  e.respondWith(caches.match(e.request, {ignoreSearch:true}).then(hit => {
+  const isLocalCode = u.origin === location.origin && !/\/(icons|data)\//.test(u.pathname);
+  if (isLocalCode) {
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
+      if (r && r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); }
+      return r;
+    }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+    return;
+  }
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit => {
     const net = fetch(e.request).then(r => { if (r && (r.ok || r.type === 'opaque')) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); } return r; }).catch(() => hit);
     return hit || net;
   }));
@@ -21,8 +29,8 @@ self.addEventListener('fetch', e => {
 self.addEventListener('message', e => { if (e.data?.type === 'notify') self.registration.showNotification(e.data.title, e.data.opts || {}); });
 self.addEventListener('notificationclick', e => {
   e.notification.close(); const act = e.action || 'open';
-  e.waitUntil(clients.matchAll({type:'window', includeUncontrolled:true}).then(cs => {
-    cs.forEach(c => c.postMessage({type:'notif-action', action: act}));
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    cs.forEach(c => c.postMessage({ type: 'notif-action', action: act }));
     if (!cs.length) return clients.openWindow('./');
     if (act === 'open') return cs[0].focus();
   }));
