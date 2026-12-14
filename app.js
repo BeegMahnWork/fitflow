@@ -226,6 +226,15 @@ document.addEventListener('click',e=>{
 });
 
 // ---------- auth ----------
+let fbReady = false, fbInitPromise = null;
+async function ensureFirebase() {
+  if (fbReady) return true;
+  if (!fbInitPromise) return false;
+  try {
+    return await Promise.race([fbInitPromise, new Promise(res => setTimeout(() => res(false), 8000))]);
+  } catch { return false; }
+}
+
 function authScreen(){
   modal(`<h3 class="text-xl font-bold">Welcome to FitFlow</h3><p class="muted text-sm mb-4">Sign in to sync across devices, or train locally.</p>
    ${fb.configured?`<button type="button" class="btn btn-ghost w-full mb-3" id="g"><i data-lucide="log-in"></i>Continue with Google</button>
@@ -243,8 +252,12 @@ function authScreen(){
   $('#reset-auth').onclick=async()=>{
     try{ await signOutUser(); }catch{}
     LS.set('userCache',null);
+    if ('caches' in window) {
+      const ks = await caches.keys();
+      await Promise.all(ks.map(k => caches.delete(k)));
+    }
     await new Promise(res=>{ const req=indexedDB.deleteDatabase('firebaseLocalStorageDb'); req.onsuccess=req.onerror=req.onblocked=res; });
-    toast('Login cache cleared — reloading…');
+    toast('Cache cleared — reloading…');
     setTimeout(()=>location.reload(),600);
   };
   if(!fb.configured) return;
@@ -258,6 +271,7 @@ function authScreen(){
 
   $('#g').onclick=async()=>{
     const g=$('#g'); g.disabled=true; g.style.opacity=.5; g.textContent='Signing in…'; setStatus();
+    if (!(await ensureFirebase())) return resetG('Firebase SDK did not finish loading. Tap "Reset login cache" below once to refresh.');
     const timer=setTimeout(()=>resetG('Google window did not finish. Try again or use Email & Password.'),25000);
     const onVis=()=>{ if(!document.hidden && !S.user){ document.removeEventListener('visibilitychange',onVis); setTimeout(()=>{ if(!S.user && $('#g')) resetG(); },5000); } };
     document.addEventListener('visibilitychange',onVis);
@@ -279,6 +293,10 @@ function authScreen(){
     if(!em) return setStatus('Enter your email address.');
     if(!pw) return setStatus('Enter your password.');
     const btn=$(btnId); btn.disabled=true; btn.textContent=busyLabel; setStatus();
+    if (!(await ensureFirebase())) {
+      if(btn){ btn.disabled=false; btn.textContent=idleLabel; }
+      return setStatus('Firebase SDK did not finish loading. Tap "Reset login cache" below once to refresh.');
+    }
     let timer;
     try{
       await Promise.race([
@@ -303,6 +321,10 @@ function authScreen(){
     const em=$('#em').value.trim();
     if(!em){ $('#em').focus(); return setStatus('Enter your email address above, then tap Forgot login? again.'); }
     const f=$('#forgot'); f.disabled=true; f.textContent='Sending reset…'; setStatus();
+    if (!(await ensureFirebase())) {
+      f.disabled=false; f.textContent='Forgot login?';
+      return setStatus('Firebase SDK did not finish loading. Tap "Reset login cache" below once to refresh.');
+    }
     try{
       await resetPassword(em);
       setStatus('',`Password reset link sent to ${em}. Open it in your email to set a new password, then tap Continue to return here.`);
@@ -407,21 +429,26 @@ navigator.serviceWorker?.addEventListener('message',e=>{ if(e.data?.type==='noti
 readImportParam();
 render();
 if (S.mode) showPendingImport();
-initFirebase().then(ok=>{
-  onUser(u=>{
-    if(u){
-      S.user=u; S.mode='cloud';
-      LS.set('userCache',{uid:u.uid,email:u.email,displayName:u.displayName});
-      LS.set('mode','cloud');
-      if($('#si')||$('#g')) closeModal();
-      listen();
-      showPendingImport();
-    } else {
-      S.user=null; LS.set('userCache',null);
-      unsubs.forEach(f=>f()); unsubs=[];
-      if(!S.mode) authScreen();
-    }
-    render();
-  });
-  if(!ok && !S.mode) authScreen();
+fbInitPromise = initFirebase().then(ok=>{
+  fbReady = !!ok;
+  if (fbReady) {
+    onUser(u=>{
+      if(u){
+        S.user=u; S.mode='cloud';
+        LS.set('userCache',{uid:u.uid,email:u.email,displayName:u.displayName});
+        LS.set('mode','cloud');
+        if($('#si')||$('#g')) closeModal();
+        listen();
+        showPendingImport();
+      } else {
+        S.user=null; LS.set('userCache',null);
+        unsubs.forEach(f=>f()); unsubs=[];
+        if(!S.mode) authScreen();
+      }
+      render();
+    });
+  } else if(!S.mode) {
+    authScreen();
+  }
+  return fbReady;
 });
