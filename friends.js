@@ -1,4 +1,4 @@
-// Mutual two-way friends, randomized usernames & shareable friend codes, shared-exercises-only leaderboard, notification bell & floating friends button.
+// Mutual two-way friends, randomized usernames & shareable friend codes, shared-exercises-only leaderboard, collapsible top-left menu with blue notification dot, and full-screen friend profile view.
 import { fb } from './firebase-config.js';
 import { getEx } from './exercises-db.js';
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem('ff:' + k)) ?? d } catch { return d } }, lset = (k, v) => localStorage.setItem('ff:' + k, JSON.stringify(v));
@@ -26,11 +26,11 @@ const genUsername = () => {
 let C, curUid = null, unsubs = [], friendUnsubs = new Map();
 let me = ls('pubProfile', null);
 let friendships = [], friendProfiles = new Map(), notifs = ls('notifs', []);
-let pendingCode = null, lbEx = '';
+let pendingCode = null, lbEx = '', menuOpen = false;
 
 export function init(ctx) {
   C = ctx;
-  ensureFloatingButtons();
+  ensureDropdownMenu();
   document.addEventListener('click', click);
   setInterval(watch, 1200);
 }
@@ -50,7 +50,34 @@ export function checkPendingFriend() {
   sendFriendRequest(code);
 }
 
-// ---------- compute local bests per exercise ----------
+// ---------- compute local weekly streak & bests per exercise ----------
+function computeStreak() {
+  const hist = C?.S?.history || [];
+  if (!hist.length) return 0;
+  const monOf = d => {
+    const x = new Date(d.getTime() - d.getTimezoneOffset() * 6e4);
+    x.setUTCHours(0, 0, 0, 0);
+    x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
+    return x.toISOString().slice(0, 10);
+  };
+  const weeks = new Set(hist.map(h => monOf(new Date(h.date + 'T00:00'))));
+  const cur = new Date();
+  let check = monOf(cur);
+  if (!weeks.has(check)) {
+    const prev = new Date(cur);
+    prev.setDate(prev.getDate() - 7);
+    check = monOf(prev);
+    if (!weeks.has(check)) return 0;
+  }
+  let count = 0;
+  const cursor = new Date(check + 'T00:00:00Z');
+  while (weeks.has(cursor.toISOString().slice(0, 10))) {
+    count++;
+    cursor.setUTCDate(cursor.getUTCDate() - 7);
+  }
+  return count;
+}
+
 function computeMyStats() {
   const stats = {};
   for (const h of C.S.history) {
@@ -109,6 +136,7 @@ export async function syncPublicStats() {
     username: randomName,
     friendCode: code || genCode(),
     ntfyTopic,
+    streak: computeStreak(),
     stats: computeMyStats(),
     updatedAt: Date.now()
   };
@@ -409,56 +437,78 @@ export function leaderboardCard() {
   </section>`;
 }
 
-// ---------- Persistent Floating Bell & Friends Button (all pages) ----------
-function ensureFloatingButtons() {
-  const baseCss = 'position:fixed;right:14px;z-index:45;width:42px;height:42px;border-radius:999px;display:flex;align-items:center;justify-content:center;background:rgba(20,20,30,.78);backdrop-filter:blur(14px);border:1px solid var(--line);color:#fff';
-  const badgeCss = 'display:none;position:absolute;top:-3px;right:-3px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:11px;font-weight:700;align-items:center;justify-content:center';
+// ---------- Collapsible Top-Left Dropdown Menu (Notifications + Friends) ----------
+function ensureDropdownMenu() {
+  if (document.getElementById('ff-menu-wrap')) return;
+  const wrap = document.createElement('div');
+  wrap.id = 'ff-menu-wrap';
+  wrap.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:14px;z-index:45';
 
-  if (!document.getElementById('ff-bell')) {
-    const bell = document.createElement('button');
-    bell.id = 'ff-bell';
-    bell.type = 'button';
-    bell.setAttribute('aria-label', 'Notifications');
-    bell.style.cssText = `${baseCss};top:calc(env(safe-area-inset-top,0px) + 12px)`;
-    bell.innerHTML = `<i data-lucide="bell" width="18" height="18"></i><span id="ff-bell-badge" style="${badgeCss};background:#ef4444;color:#fff"></span>`;
-    document.body.append(bell);
-  }
+  const btnCss = 'width:40px;height:40px;border-radius:999px;display:flex;align-items:center;justify-content:center;background:rgba(20,20,30,.82);backdrop-filter:blur(14px);border:1px solid var(--line);color:#fff;position:relative';
+  const blueDotCss = 'display:none;position:absolute;top:1px;right:1px;width:10px;height:10px;border-radius:999px;background:#38bdf8;box-shadow:0 0 0 2px rgba(15,15,24,.95)';
 
-  if (!document.getElementById('ff-friends-btn')) {
-    const frBtn = document.createElement('button');
-    frBtn.id = 'ff-friends-btn';
-    frBtn.type = 'button';
-    frBtn.setAttribute('aria-label', 'Friends');
-    frBtn.style.cssText = `${baseCss};top:calc(env(safe-area-inset-top,0px) + 62px)`;
-    frBtn.innerHTML = `<i data-lucide="users" width="18" height="18"></i><span id="ff-friends-badge" style="${badgeCss};background:var(--cyan);color:#09090b"></span>`;
-    document.body.append(frBtn);
-  }
-
+  wrap.innerHTML = `
+    <button id="ff-menu-toggle" type="button" aria-label="Social & Notifications" aria-expanded="false" style="${btnCss}">
+      <i data-lucide="chevron-down" width="18" height="18"></i>
+      <span id="ff-menu-dot" style="${blueDotCss}"></span>
+    </button>
+    <div id="ff-menu-drop" style="display:none;margin-top:8px;padding:6px;border-radius:18px;background:rgba(18,18,28,.94);backdrop-filter:blur(16px);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.45);min-width:172px">
+      <button id="ff-bell" type="button" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;color:#fff;font-size:14px;font-weight:600;text-align:left">
+        <span style="position:relative;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px">
+          <i data-lucide="bell" width="18" height="18"></i>
+          <span id="ff-bell-dot" style="${blueDotCss};top:-2px;right:-2px"></span>
+        </span>
+        <span class="flex-1">Notifications</span>
+        <span id="ff-bell-count" class="muted text-xs"></span>
+      </button>
+      <button id="ff-friends-btn" type="button" style="width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;color:#fff;font-size:14px;font-weight:600;text-align:left;margin-top:2px">
+        <span style="position:relative;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px">
+          <i data-lucide="users" width="18" height="18"></i>
+          <span id="ff-friends-dot" style="${blueDotCss};top:-2px;right:-2px"></span>
+        </span>
+        <span class="flex-1">Friends</span>
+        <span id="ff-friends-count" class="muted text-xs"></span>
+      </button>
+    </div>
+  `;
+  document.body.append(wrap);
   C?.icons?.();
   updateBadges();
+}
+
+function setMenuOpen(open) {
+  menuOpen = !!open;
+  const drop = document.getElementById('ff-menu-drop');
+  const toggle = document.getElementById('ff-menu-toggle');
+  if (!drop || !toggle) return;
+  drop.style.display = menuOpen ? 'block' : 'none';
+  toggle.setAttribute('aria-expanded', String(menuOpen));
+  toggle.querySelector('svg,i')?.style && (toggle.style.borderColor = menuOpen ? 'rgba(56,189,248,.55)' : 'var(--line)');
 }
 
 function updateBadges() {
   const u = C?.S?.user;
   const incomingReqs = u ? friendships.filter(f => f.status === 'pending' && f.fromUid !== u.uid).length : 0;
   const unreadNotifs = notifs.filter(n => !n.read).length;
+  const totalUnread = incomingReqs + unreadNotifs;
 
-  const bellBadge = document.getElementById('ff-bell-badge');
-  if (bellBadge) {
-    const total = incomingReqs + unreadNotifs;
-    bellBadge.style.display = total > 0 ? 'flex' : 'none';
-    bellBadge.textContent = total > 9 ? '9+' : String(total);
-  }
+  const menuDot = document.getElementById('ff-menu-dot');
+  const bellDot = document.getElementById('ff-bell-dot');
+  const bellCount = document.getElementById('ff-bell-count');
+  const frDot = document.getElementById('ff-friends-dot');
+  const frCount = document.getElementById('ff-friends-count');
 
-  const frBadge = document.getElementById('ff-friends-badge');
-  if (frBadge) {
-    frBadge.style.display = incomingReqs > 0 ? 'flex' : 'none';
-    frBadge.textContent = incomingReqs > 9 ? '9+' : String(incomingReqs);
-  }
+  if (menuDot) menuDot.style.display = totalUnread > 0 ? 'block' : 'none';
+  if (bellDot) bellDot.style.display = totalUnread > 0 ? 'block' : 'none';
+  if (bellCount) bellCount.textContent = totalUnread > 0 ? String(totalUnread) : '';
+
+  if (frDot) frDot.style.display = incomingReqs > 0 ? 'block' : 'none';
+  if (frCount) frCount.textContent = incomingReqs > 0 ? `${incomingReqs} new` : '';
 }
 
-// ---------- Friends Modal & Friend Profile Stats Sheet ----------
+// ---------- Friends Modal & Full-Screen Friend Profile Stats ----------
 function openFriendsModal() {
+  setMenuOpen(false);
   const u = C?.S?.user;
   if (!u) {
     return C.modal(`<div class="flex justify-between items-center mb-3"><h3 class="text-lg font-bold">Friends</h3><button type="button" class="btn btn-ghost" style="min-height:38px" data-fr="mclose">Close</button></div>
@@ -493,12 +543,13 @@ function openFriendsModal() {
         <div class="flex gap-1.5 shrink-0"><button type="button" class="btn btn-primary" style="min-height:34px;padding:0 12px;font-size:13px" data-fr="accept" data-pid="${esc(f.id)}">Accept</button><button type="button" class="btn btn-ghost" style="min-height:34px;padding:0 10px;font-size:13px" data-fr="decline" data-pid="${esc(f.id)}">✕</button></div></div>`;
       }).join('')}` : ''}
 
-    <p class="muted text-xs mb-2">Added friends (${accepted.length}) — tap to view stats</p>
+    <p class="muted text-xs mb-2">Added friends (${accepted.length}) — tap to view full profile</p>
     ${accepted.length ? `<div style="max-height:44vh;overflow-y:auto">
       ${accepted.map(f => {
         const fid = f.users.find(x => x !== u.uid), fp = friendProfiles.get(fid);
+        const fStreak = fp?.streak ?? 0;
         return `<button type="button" class="glass p-3 mb-2 w-full flex items-center justify-between gap-2 text-left" data-fr="viewfriend" data-fid="${esc(fid)}" data-pid="${esc(f.id)}">
-          <div class="min-w-0"><b class="block truncate">${esc(fp?.username || 'Friend')}</b><span class="muted text-xs">${esc(fp?.friendCode || '')}</span></div>
+          <div class="min-w-0"><b class="block truncate">${esc(fp?.username || 'Friend')}</b><span class="muted text-xs">${esc(fp?.friendCode || '')} · 🔥 ${fStreak}w streak</span></div>
           <span class="muted text-xs flex items-center gap-1 shrink-0">View profile <i data-lucide="chevron-right" width="15"></i></span>
         </button>`;
       }).join('')}
@@ -508,14 +559,35 @@ function openFriendsModal() {
   </div>`);
 }
 
+function closeFullFriendScreen() {
+  document.getElementById('ff-friend-fullscreen')?.remove();
+}
+
 function openFriendProfileModal(fid, pid) {
+  setMenuOpen(false);
+  C.closeModal();
+  closeFullFriendScreen();
+
   const fp = friendProfiles.get(fid);
   if (!fp) return C.toast('Loading friend profile…');
+
+  const myName = me?.username || 'You';
+  const friendName = fp.username || 'Friend';
+  const myStreak = computeStreak();
+  const friendStreak = Number.isFinite(fp.streak) ? fp.streak : 0;
+
   const myStats = computeMyStats();
   const fStats = fp.stats || {};
 
   // Only show exercises both you and this friend have logged
   const sharedExIds = Object.keys(myStats).filter(id => fStats[id]).sort((a, b) => (myStats[a].name || '').localeCompare(myStats[b].name || ''));
+
+  const scoreOf = (st, trk) => {
+    if (!st) return 0;
+    if (trk === 'weighted_reps') return st.e1rm || 0;
+    if (trk === 'bodyweight_reps') return st.reps || 0;
+    return st.dist > 0 ? st.dist : (st.dur || 0);
+  };
 
   const fmtStat = (st, trk) => {
     if (!st) return '—';
@@ -524,34 +596,96 @@ function openFriendProfileModal(fid, pid) {
     return st.dist > 0 ? `${st.dist} km · ${fmtDur(st.dur || 0)}` : fmtDur(st.dur || 0);
   };
 
-  C.modal(`<div id="friend-detail-sheet">
-    <div class="flex justify-between items-center mb-3">
-      <button type="button" class="btn btn-ghost" style="min-height:38px;padding:0 12px" data-fr="openfriends"><i data-lucide="arrow-left" width="16"></i>Back</button>
-      <button type="button" class="btn btn-ghost" style="min-height:38px" data-fr="mclose">Close</button>
+  let myWins = 0, friendWins = 0;
+  for (const id of sharedExIds) {
+    const trk = myStats[id].tracking;
+    const ms = scoreOf(myStats[id], trk), fs = scoreOf(fStats[id], trk);
+    if (ms > fs) myWins++;
+    else if (fs > ms) friendWins++;
+  }
+
+  const overlay = document.createElement('div');
+  overlay.id = 'ff-friend-fullscreen';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:70;background:var(--bg,#0a0a0f);overflow-y:auto;padding:calc(env(safe-area-inset-top,0px) + 16px) 16px calc(env(safe-area-inset-bottom,0px) + 28px)';
+
+  overlay.innerHTML = `<div style="max-width:540px;margin:0 auto">
+    <div class="flex justify-between items-center mb-4">
+      <button type="button" class="btn btn-ghost" style="min-height:40px;padding:0 14px" data-fr="backtofriends"><i data-lucide="arrow-left" width="16"></i>Friends</button>
+      <button type="button" class="btn btn-ghost" style="min-height:40px;padding:0 14px" data-fr="closefull">Close</button>
     </div>
-    <div class="glass p-4 mb-3 flex items-center justify-between gap-2">
-      <div><h3 class="text-xl font-bold">${esc(fp.username || 'Friend')}</h3><p class="muted text-xs">${esc(fp.friendCode || '')}</p></div>
-      <span class="pill" style="color:var(--cyan);background:rgba(34,211,238,.12)">${sharedExIds.length} shared lift${sharedExIds.length === 1 ? '' : 's'}</span>
+
+    <section class="glass p-5 mb-4" style="border-color:rgba(34,211,238,.35)">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <p class="muted text-xs uppercase tracking-wider">Friend Profile</p>
+          <h2 class="text-2xl font-bold mt-0.5">${esc(friendName)}</h2>
+          <p class="muted text-xs mt-0.5">${esc(fp.friendCode || '')}</p>
+        </div>
+        <div class="glass px-4 py-2.5 flex items-center gap-2 shrink-0" style="border-color:rgba(251,191,36,.35)">
+          <span class="text-2xl">🔥</span>
+          <div><b class="text-xl leading-none block">${friendStreak}</b><span class="muted text-[11px] leading-tight">week<br>streak</span></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 mt-4 pt-4 border-t" style="border-color:var(--line)">
+        <div class="glass p-3">
+          <p class="muted text-[11px]">Weekly streak comparison</p>
+          <p class="text-xs mt-1"><span style="color:var(--cyan)">You (${esc(myName)}):</span> <b>${myStreak}w</b></p>
+          <p class="text-xs mt-0.5"><span>${esc(friendName)}:</span> <b>${friendStreak}w</b></p>
+        </div>
+        <div class="glass p-3">
+          <p class="muted text-[11px]">Shared lifts head-to-head</p>
+          <p class="text-xs mt-1"><span style="color:var(--cyan)">You lead:</span> <b>${myWins}</b></p>
+          <p class="text-xs mt-0.5"><span>${esc(friendName)} leads:</span> <b>${friendWins}</b></p>
+        </div>
+      </div>
+    </section>
+
+    <div class="flex items-center justify-between mb-2">
+      <b>Shared exercises (${sharedExIds.length})</b>
+      <span class="muted text-xs">Only exercises you both log</span>
     </div>
-    <p class="muted text-xs mb-2">Shared exercises comparison (You vs ${esc(fp.username || 'Friend')})</p>
-    ${sharedExIds.length ? `<div style="max-height:42vh;overflow-y:auto">
+
+    ${sharedExIds.length ? `<div class="space-y-2.5">
       ${sharedExIds.map(id => {
         const m = myStats[id], f = fStats[id], trk = m.tracking;
-        return `<div class="py-2.5 border-t" style="border-color:var(--line)">
-          <b class="block text-sm">${esc(m.name || getEx(id)?.name || id)}</b>
-          <div class="flex justify-between text-xs mt-1">
-            <span style="color:var(--cyan)">You: ${esc(fmtStat(m, trk))}</span>
-            <span>${esc(fp.username || 'Friend')}: <b>${esc(fmtStat(f, trk))}</b></span>
+        const ms = scoreOf(m, trk), fs = scoreOf(f, trk);
+        const iLead = ms > fs, fLeads = fs > ms;
+        const badge = iLead
+          ? `<span class="pill" style="color:var(--emerald);background:rgba(52,211,153,.15)">You're ahead</span>`
+          : fLeads
+            ? `<span class="pill" style="color:#fbbf24;background:rgba(245,158,11,.15)">${esc(friendName)} leads</span>`
+            : `<span class="pill">Tied</span>`;
+
+        return `<div class="glass p-4">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <b class="text-base">${esc(m.name || getEx(id)?.name || id)}</b>
+            ${badge}
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2.5 rounded-xl" style="background:${iLead ? 'rgba(52,211,153,.10)' : 'rgba(255,255,255,.03)'};border:1px solid ${iLead ? 'rgba(52,211,153,.35)' : 'var(--line)'}">
+              <span class="block text-[11px] font-semibold" style="color:var(--cyan)">You · ${esc(myName)}</span>
+              <b class="block text-sm mt-0.5">${esc(fmtStat(m, trk))}</b>
+            </div>
+            <div class="p-2.5 rounded-xl" style="background:${fLeads ? 'rgba(245,158,11,.10)' : 'rgba(255,255,255,.03)'};border:1px solid ${fLeads ? 'rgba(245,158,11,.35)' : 'var(--line)'}">
+              <span class="block text-[11px] font-semibold muted">${esc(friendName)}</span>
+              <b class="block text-sm mt-0.5">${esc(fmtStat(f, trk))}</b>
+            </div>
           </div>
         </div>`;
       }).join('')}
-    </div>` : '<p class="muted text-sm py-3">No shared exercises yet. Log any of the same exercises to compare stats here.</p>'}
-    <button type="button" class="btn btn-ghost w-full mt-4" style="color:#f87171;border-color:rgba(248,113,113,.3)" data-fr="unadd" data-pid="${esc(pid)}">Unadd friend</button>
-  </div>`);
+    </div>` : '<div class="glass p-5 text-center"><p class="muted text-sm">No shared exercises yet. Log any of the same exercises as ' + esc(friendName) + ' to compare stats here.</p></div>'}
+
+    <button type="button" class="btn btn-ghost w-full mt-6" style="color:#f87171;border-color:rgba(248,113,113,.35)" data-fr="unadd" data-pid="${esc(pid)}">Unadd ${esc(friendName)}</button>
+  </div>`;
+
+  document.body.append(overlay);
+  C?.icons?.();
 }
 
 // ---------- Notifications Inbox Modal ----------
 async function openNotifModal() {
+  setMenuOpen(false);
   const u = C?.S?.user;
   const incoming = u ? friendships.filter(f => f.status === 'pending' && f.fromUid !== u.uid) : [];
   C.modal(`<div id="notif-sheet">
@@ -589,12 +723,20 @@ document.addEventListener('change', e => {
 });
 
 function click(e) {
+  if (e.target.closest('#ff-menu-toggle')) {
+    e.stopPropagation();
+    return setMenuOpen(!menuOpen);
+  }
   if (e.target.closest('#ff-bell')) return openNotifModal();
   if (e.target.closest('#ff-friends-btn')) return openFriendsModal();
+  if (menuOpen && !e.target.closest('#ff-menu-wrap')) setMenuOpen(false);
+
   const b = e.target.closest('[data-fr]'); if (!b) return;
   const act = b.dataset.fr;
 
   if (act === 'mclose') return C.closeModal();
+  if (act === 'closefull') return closeFullFriendScreen();
+  if (act === 'backtofriends') { closeFullFriendScreen(); return openFriendsModal(); }
   if (act === 'openfriends') return openFriendsModal();
   if (act === 'viewfriend') return openFriendProfileModal(b.dataset.fid, b.dataset.pid);
   if (act === 'editname') {
@@ -642,6 +784,7 @@ function click(e) {
   if (act === 'decline' || act === 'remove') declineOrRemoveFriend(b.dataset.pid);
   if (act === 'unadd') {
     if (confirm('Unadd this friend? You will no longer see each other on the leaderboard.')) {
+      closeFullFriendScreen();
       declineOrRemoveFriend(b.dataset.pid, true);
     }
   }
