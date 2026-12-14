@@ -5,11 +5,24 @@ import * as analytics from './analytics.js';
 import * as settings from './settings.js';
 import { fb, initFirebase, signInGoogle, signInEmail, signUpEmail, resetPassword, signOutUser, onUser } from './firebase-config.js';
 const $ = s => document.querySelector(s), DAYS = ['mon','tue','wed','thu','fri','sat','sun'], LBL = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const TABS = ['home','workouts','progress','profile'];
 const LS = { get:(k,d)=>{try{return JSON.parse(localStorage.getItem('ff:'+k))??d}catch{return d}}, set:(k,v)=>localStorage.setItem('ff:'+k,JSON.stringify(v)) };
+const getTab = () => {
+  const h = location.hash.slice(1);
+  if (TABS.includes(h)) return h;
+  const s = sessionStorage.getItem('ff:tab');
+  return TABS.includes(s) ? s : 'home';
+};
 const ex = (name,muscle,tracking,sets,reps,weight,restSec,durationSec=0) => ({exId:name.toLowerCase().replace(/\W+/g,'-'),name,muscle,tracking,sets,reps,weight,restSec,durationSec,cue:''});
 const DEMO = [{id:'r1',name:'Upper Body',type:'Strength',exercises:[ex('Bench Press','Chest','weighted_reps',4,10,40,150),ex('Pull-Ups','Back','bodyweight_reps',3,8,0,90),ex('Overhead Press','Shoulders','weighted_reps',3,10,25,120),ex('Plank','Core','timed',3,0,0,45,60)]},
  {id:'r2',name:'Home Core',type:'Core',exercises:[ex('Plank','Core','timed',3,0,0,45,60),ex('Crunches','Core','bodyweight_reps',3,20,0,45)]}];
-const S = { tab:'home', mode:LS.get('mode',null), user:LS.get('userCache',null), routines:LS.get('routines',DEMO), schedule:LS.get('schedule',{mon:'r1',wed:'r2'}), history:LS.get('history',[]) };
+const S = { tab:getTab(), mode:LS.get('mode',null), user:LS.get('userCache',null), routines:LS.get('routines',DEMO), schedule:LS.get('schedule',{mon:'r1',wed:'r2'}), history:LS.get('history',[]) };
+const setTab = t => {
+  if (!TABS.includes(t)) return;
+  S.tab = t;
+  sessionStorage.setItem('ff:tab', t);
+  if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t);
+};
 
 // ---------- helpers ----------
 const estMin = r => Math.round(r.exercises.reduce((t,e)=>t+e.sets*((e.tracking==='timed'?e.durationSec:40)+e.restSec),0)/60);
@@ -64,6 +77,7 @@ const views = {
     ${settings.profileSection()}</div>`
 };
 function render(){
+  if (!TABS.includes(S.tab)) S.tab = 'home';
   $('#view').innerHTML = views[S.tab]();
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===S.tab));
   if(S.tab==='home') document.querySelector('.week-strip .today')?.scrollIntoView({inline:'center',block:'nearest'});
@@ -71,9 +85,13 @@ function render(){
 }
 
 // ---------- events ----------
+window.addEventListener('hashchange', () => {
+  const h = location.hash.slice(1);
+  if (TABS.includes(h) && h !== S.tab) { setTab(h); render(); }
+});
 document.addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return;
-  if(b.dataset.tab){S.tab=b.dataset.tab;render();scrollTo(0,0)}
+  if(b.dataset.tab){setTab(b.dataset.tab);render();scrollTo(0,0)}
   else if(b.dataset.start) startRoutine(b.dataset.start);
   else if(b.id==='any') modal(`<h3 class="text-lg font-bold mb-3">Start any routine</h3>${S.routines.map(r=>`<button class="btn btn-ghost w-full mb-2 justify-between" data-start="${r.id}"><span>${r.name}</span><span class="muted text-sm">~${estMin(r)} min</span></button>`).join('')}`);
   else if(b.dataset.day){ const i=+b.dataset.day, r=routine(S.schedule[DAYS[i]]);
