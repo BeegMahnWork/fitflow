@@ -26,7 +26,16 @@ const setTab = t => {
 };
 
 // ---------- helpers ----------
-const estMin = r => Math.round(r.exercises.reduce((t,e)=>t+e.sets*((e.tracking==='timed'?e.durationSec:40)+e.restSec),0)/60);
+const estMin = r => {
+  let s = 0;
+  r.exercises.forEach((e, i) => {
+    const act = e.tracking === 'timed' ? (e.durationSec || 0) : 40;
+    const rest = e.linkNext && i + 1 < r.exercises.length ? 15 : (e.restSec || 0);
+    const wu = e.tracking === 'timed' ? 0 : (e.warmup || 0);
+    s += wu * 60 + (e.sets || 0) * (act + rest);
+  });
+  return Math.round(s / 60);
+};
 const iso = d => new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const todayIdx = () => (new Date().getDay()+6)%7;
 const weekDates = () => { const m = new Date(); m.setDate(m.getDate()-todayIdx()); return DAYS.map((_,i)=>{const d=new Date(m); d.setDate(m.getDate()+i); return iso(d)}); };
@@ -45,8 +54,11 @@ function encodeWorkout(r) {
     v: 1,
     name: r.name,
     type: r.type || 'Strength',
-    exercises: r.exercises.map(({ exId, name, muscle, tracking, sets, reps, weight, restSec, durationSec, cue }) => ({
-      exId, name, muscle, tracking, sets, reps, weight, restSec, durationSec: durationSec || 0, cue: cue || ''
+    exercises: r.exercises.map(({ exId, name, muscle, tracking, sets, reps, weight, restSec, durationSec, warmup, linkNext, cue }) => ({
+      exId, name, muscle, tracking, sets, reps, weight, restSec, durationSec: durationSec || 0,
+      ...(warmup ? { warmup } : {}),
+      ...(linkNext ? { linkNext: true } : {}),
+      cue: cue || ''
     })),
     ...(customDefs.length ? { custom: customDefs } : {})
   };
@@ -127,6 +139,8 @@ function showPendingImport() {
         weight: Math.max(0, Math.min(1000, +e.weight || 0)),
         restSec: Math.max(0, Math.min(600, +e.restSec || 90)),
         durationSec: Math.max(0, Math.min(3600, +e.durationSec || 0)),
+        warmup: Math.max(0, Math.min(10, +e.warmup || 0)),
+        linkNext: !!e.linkNext,
         cue: String(e.cue || '').slice(0, 80)
       }))
     };
