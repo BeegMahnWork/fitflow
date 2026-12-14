@@ -40,3 +40,6 @@ select{width:100%;min-height:44px;padding:0 12px;border-radius:14px;background:#
 .pr{position:relative;overflow:hidden;display:inline-flex;padding:7px 14px;border-radius:999px;font-weight:700;font-size:13px;background:linear-gradient(90deg,#f59e0b,#f43f5e);animation:prin .6s cubic-bezier(.34,1.56,.64,1) both,prglow 1.6s ease-out .4s 2}
 .pr::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);transform:translateX(-120%);animation:shim 1.4s .6s 2}
 @keyframes prin{from{transform:scale(.3);opacity:0}}@keyframes shim{to{transform:translateX(120%)}}@keyframes prglow{50%{box-shadow:0 0 24px 6px rgba(245,158,11,.7)}}
+.sheet.picker{height:82dvh;max-height:82dvh;display:flex;flex-direction:column;overflow:hidden}
+.sheet.picker>*{flex:none}
+.sheet.picker>#plist{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none}
