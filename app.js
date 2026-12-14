@@ -149,11 +149,18 @@ function authScreen(){
     if(!em) return setStatus('Enter your email address.');
     if(!pw) return setStatus('Enter your password.');
     const btn=$(btnId); btn.disabled=true; btn.textContent=busyLabel; setStatus();
+    let timer;
     try{
-      await fn(em,pw);
-      closeModal();
+      await Promise.race([
+        fn(em,pw),
+        new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('Sign-in timed out. Check your connection or reload and try again.')),15000); })
+      ]);
+      clearTimeout(timer);
+      if($('#si')||$('#su')) closeModal();
     }catch(e){
-      btn.disabled=false; btn.textContent=idleLabel;
+      clearTimeout(timer);
+      console.error('Email auth error:',e);
+      if(btn){ btn.disabled=false; btn.textContent=idleLabel; }
       setStatus(authMsg(e));
     }
   };
@@ -263,6 +270,7 @@ initFirebase().then(ok=>{
       S.user=u; S.mode='cloud';
       LS.set('userCache',{uid:u.uid,email:u.email,displayName:u.displayName});
       LS.set('mode','cloud');
+      if($('#si')||$('#g')) closeModal();
       listen();
     } else {
       S.user=null; LS.set('userCache',null);
