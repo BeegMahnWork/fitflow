@@ -84,8 +84,8 @@ export async function syncPublicStats() {
   if (!u || !fb.db) return;
   const { doc, getDoc, setDoc } = fb.m;
   const ref = doc(fb.db, `publicProfiles/${u.uid}`);
-  let existing = me;
-  if (!existing || existing.uid !== u.uid) {
+  let existing = (me && me.uid === u.uid) ? me : null;
+  if (!existing) {
     try {
       const snap = await getDoc(ref);
       if (snap.exists()) existing = snap.data();
@@ -124,6 +124,7 @@ function watch() {
   unsubs.forEach(f => f()); unsubs = [];
   friendUnsubs.forEach(f => f()); friendUnsubs.clear();
   friendships = []; friendProfiles.clear();
+  if (me && me.uid !== u) { me = null; localStorage.removeItem('ff:pubProfile'); }
   curUid = u;
   updateBadges();
   if (!u) return;
