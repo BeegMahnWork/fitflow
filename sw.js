@@ -1,6 +1,6 @@
-const V = 'fitflow-v17', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
+const V = 'fitflow-v18', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json',
  'icons/icon.svg','icons/icon-192.png','icons/icon-512.png','icons/maskable-512.png','icons/apple-touch-icon.png',
- 'data/exercises.json','exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js'];
+ 'data/exercises.json','exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js','friends.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js'];
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(V);
