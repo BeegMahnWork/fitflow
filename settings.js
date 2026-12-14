@@ -2,7 +2,7 @@
 // users/{uid}/profile/main (ff:profile) and users/{uid}/settings/main (ff:settings).
 import { fb } from './firebase-config.js';
 import * as ex from './exercises-db.js';
-import { getBodyweight, mergeBodyweight } from './analytics.js';
+import { getBodyweight, mergeBodyweight, getMeasurements, mergeMeasurements } from './analytics.js';
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], SUN = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem('ff:' + k)) ?? d } catch { return d } }, lset = (k, v) => localStorage.setItem('ff:' + k, JSON.stringify(v));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -93,7 +93,7 @@ function watch() {
 
 // ---------- full backup ----------
 function exportAll() {
-  const data = { profile: prof, settings: { ...set, muteChime: localStorage.getItem('ff:mute') === '1' }, routines: C.S.routines, schedule: C.S.schedule, history: C.S.history, customExercises: ex.state.custom, cues: ex.state.cues, bodyweight: getBodyweight() };
+  const data = { profile: prof, settings: { ...set, muteChime: localStorage.getItem('ff:mute') === '1' }, routines: C.S.routines, schedule: C.S.schedule, history: C.S.history, customExercises: ex.state.custom, cues: ex.state.cues, bodyweight: getBodyweight(), measurements: getMeasurements() };
   const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'fitflow', type: 'backup', version: 1, exported: iso(new Date()), data }, null, 1)], { type: 'application/json' })), a = document.createElement('a');
   a.href = u; a.download = `fitflow-backup-${iso(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 3000); C.toast('Backup exported');
 }
@@ -105,7 +105,7 @@ async function importAll(f) {
   if (Array.isArray(d.history)) { const have = new Set(C.S.history.map(h => h.id)), add = d.history.filter(h => h?.id && Array.isArray(h.exercises) && !have.has(h.id)); n.sessions = add.length; if (add.length) { C.S.history = [...C.S.history, ...add].sort((a, b) => b.endedAt - a.endedAt); C.save('history', add) } }
   if (Array.isArray(d.customExercises)) { const m = new Map(ex.state.custom.map(e => [e.id, e])); d.customExercises.forEach(e => e?.id && e.name && m.set(e.id, e)); ex.state.custom = [...m.values()]; ex.reloadCustom(); C.save('custom') }
   if (d.cues && typeof d.cues === 'object') { Object.assign(ex.state.cues, d.cues); C.save('cues') }
-  n.weights = mergeBodyweight(Array.isArray(d.bodyweight) ? d.bodyweight : []);
+  n.weights = mergeBodyweight(Array.isArray(d.bodyweight) ? d.bodyweight : []); mergeMeasurements(Array.isArray(d.measurements) ? d.measurements : []);
   if (d.profile) { prof = { ...prof, ...d.profile, targetPerWeek: Math.min(7, Math.max(1, +d.profile.targetPerWeek || prof.targetPerWeek)) }; saveProf() }
   if (d.settings) { const { muteChime, ...s } = d.settings; set = { ...set, ...s }; if (muteChime !== undefined) localStorage.setItem('ff:mute', muteChime ? '1' : '0'); saveSet() }
   C.render(); C.toast(`Imported: ${n.routines ?? 0} routines, ${n.sessions ?? 0} sessions, ${n.weights} weights`);

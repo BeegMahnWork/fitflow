@@ -12,7 +12,9 @@ const left = t => t.running ? Math.max(0, Math.ceil((t.endsAt - Date.now()) / 10
 const tgo = t => { if (left(t) <= 0) t.left = t.total; t.endsAt = Date.now() + t.left * 1000; t.running = true; t.fired = false };
 const tstop = t => { t.left = left(t); t.running = false };
 const trs = t => { t.left = t.total; t.running = false; t.fired = false };
-const initTimers = () => { W.tx = T(X().durationSec || 0); W.tr = T(X().restSec || 0) };
+function bEnd(i) { let j = i; while (W.order[j].linkNext && j + 1 < W.order.length) j++; return j }   // superset = consecutive linkNext chain
+const block = () => W.order.slice(W.idx, bEnd(W.idx) + 1);
+const initTimers = () => { W.tx = T(X().durationSec || 0); W.tr = T(W.order[bEnd(W.idx)].restSec || 0) };
 
 export function init(ctx) {
   C = ctx; document.addEventListener('click', click); document.addEventListener('pointerdown', unlock, { passive: true });
@@ -46,21 +48,28 @@ const unwake = () => { lock?.release(); lock = null };
 const last = id => { for (const h of C.S.history) { const e = h.exercises.find(e => e.exId === id && !e.skipped && e.sets?.length); if (e) return e.sets } return null };
 function target(x) { const l = last(x.exId), w = l ? Math.max(...l.map(s => s.weight || 0)) : x.weight;
   return x.tracking === 'timed' ? `${x.sets} × ${x.durationSec}s` : `${x.sets} × ${x.reps} reps` + (x.tracking === 'weighted_reps' ? ` · ${w} kg` : '') }
-const prefill = x => { const l = last(x.exId); return Array.from({ length: x.sets }, (_, i) => { const p = l?.[Math.min(i, l.length - 1)];
-  return x.tracking === 'timed' ? { durationSec: p?.durationSec ?? x.durationSec } : { weight: x.tracking === 'weighted_reps' ? (p?.weight ?? x.weight) : 0, reps: p?.reps ?? x.reps } }) };
+const WU = { 1: [.6], 2: [.5, .75], 3: [.4, .6, .8], 4: [.4, .55, .7, .85] }, WR = { 1: [5], 2: [8, 5], 3: [8, 5, 3], 4: [8, 6, 4, 2] };
+function prefill(x) {
+  const l = last(x.exId), top = l ? Math.max(...l.map(s => s.weight || 0)) : x.weight, n = Math.min(x.warmup || 0, 4), tw = x.tracking === 'weighted_reps';
+  const work = Array.from({ length: x.sets }, (_, i) => { const p = l?.[Math.min(i, l.length - 1)]; return x.tracking === 'timed' ? { durationSec: p?.durationSec ?? x.durationSec } : { weight: tw ? (p?.weight ?? x.weight) : 0, reps: p?.reps ?? x.reps } });
+  const warm = x.tracking === 'timed' ? [] : Array.from({ length: n }, (_, i) => ({ weight: tw ? Math.round(top * WU[n][i] / 2.5) * 2.5 : 0, reps: tw ? WR[n][i] : Math.max(2, Math.round(x.reps * WU[n][i])) }));
+  return { warm, work };   // warm-ups are stored separately (exercise.warmups) so PRs and volume ignore them
+}
 
 // ---------- player screen ----------
 function draw() {
   if (W.phase === 'done') return summary();
-  const x = X(), e = getEx(x.exId) || { muscle: x.muscle }, l = last(x.exId), timed = x.tracking === 'timed', lastN = W.order.length - 1 === W.idx;
+  const b = block(), one = b.length === 1, lastN = W.idx + b.length === W.order.length;
+  const card = (x, k) => { const e = getEx(x.exId) || { muscle: x.muscle }, l = last(x.exId), timed = x.tracking === 'timed';
+    return `<div class="glass p-5 ${one ? 'text-center' : 'mb-3'}">${one ? `<div class="flex justify-center mb-3">${thumb(e, 150)}</div>` : ''}<div class="${one ? '' : 'flex items-center gap-3 text-left'}">${one ? '' : thumb(e, 56)}<div class="flex-1 min-w-0"><h2 class="${one ? 'text-2xl' : 'text-lg'} font-bold">${esc(x.name)}</h2>
+    ${x.cue ? `<p style="color:var(--cyan)">${esc(x.cue)}</p>` : ''}<p class="font-semibold mt-1">${target(x)}</p>${x.warmup && !timed ? `<p class="muted text-xs">+ ${x.warmup} warm-up set${x.warmup > 1 ? 's' : ''}</p>` : ''}
+    ${l ? `<p class="muted text-xs mt-1">Last: ${l.map(s => s.durationSec != null ? s.durationSec + 's' : (s.weight ? s.weight + '×' : '') + s.reps).join(', ')}</p>` : ''}</div>${one ? '' : `<button class="chip" data-w="swap" data-i="${W.idx + k}">Swap</button>`}</div>
+    ${one && timed ? `<div class="my-4"><div id="tx" class="text-6xl font-bold tabular-nums">${mmss(left(W.tx))}</div><div class="flex gap-2 mt-3"><button class="btn btn-primary flex-1" data-w="txgo">${W.tx.running ? 'Pause' : 'Start'}</button><button class="btn btn-ghost" data-w="txreset">Reset</button></div></div>` : ''}</div>` };
   $('#player').innerHTML = `<div class="pl-in"><div class="flex items-center justify-between mb-3"><button data-w="quit" class="px-3 py-2 text-lg">✕</button>
-  <div class="text-center"><b>Exercise ${W.idx + 1} of ${W.order.length}</b><p class="muted text-xs">${esc(W.name)} · <span id="el">0:00</span></p></div><button data-w="mute" class="px-3 py-2 text-lg">${mute ? '🔇' : '🔔'}</button></div>
-  <div class="glass p-5 text-center"><div class="flex justify-center mb-3">${thumb(e, 150)}</div><h2 class="text-2xl font-bold">${esc(x.name)}</h2>
-  ${x.cue ? `<p class="mt-1" style="color:var(--cyan)">${esc(x.cue)}</p>` : ''}<p class="text-lg font-semibold mt-2">${target(x)}</p>
-  ${l ? `<p class="muted text-xs mt-1">Last: ${l.map(s => s.durationSec != null ? s.durationSec + 's' : (s.weight ? s.weight + '×' : '') + s.reps).join(', ')}</p>` : ''}
-  ${timed ? `<div class="my-4"><div id="tx" class="text-6xl font-bold tabular-nums">${mmss(left(W.tx))}</div><div class="flex gap-2 mt-3"><button class="btn btn-primary flex-1" data-w="txgo">${W.tx.running ? 'Pause' : 'Start'}</button><button class="btn btn-ghost" data-w="txreset">Reset</button></div></div>` : ''}
-  <button class="pill press mt-4" data-w="rest" style="min-height:44px;font-size:15px;padding:0 18px">⏱ Rest <span id="tr">${mmss(left(W.tr))}</span>${W.tr.running ? ' · tap to reset' : ''}</button></div>
-  <div class="flex gap-2 mt-4"><button class="btn btn-ghost flex-1" data-w="swap">Swap</button><button class="btn btn-ghost flex-1" data-w="skip">Skip</button><button class="btn btn-primary flex-[2]" data-w="next">${lastN ? 'Finish' : 'Next'}</button></div></div>`;
+  <div class="text-center"><b>Exercise ${W.idx + 1}${one ? '' : '–' + (W.idx + b.length)} of ${W.order.length}</b><p class="muted text-xs">${esc(W.name)} · <span id="el">0:00</span></p></div><button data-w="mute" class="px-3 py-2 text-lg">${mute ? '🔇' : '🔔'}</button></div>
+  ${one ? '' : '<p class="muted text-xs text-center mb-2">Superset: alternate exercises each set, rest after the last one.</p>'}${b.map(card).join('')}
+  <div class="text-center mt-3"><button class="pill press" data-w="rest" style="min-height:44px;font-size:15px;padding:0 18px">⏱ Rest <span id="tr">${mmss(left(W.tr))}</span>${W.tr.running ? ' · tap to reset' : ''}</button></div>
+  <div class="flex gap-2 mt-4">${one ? `<button class="btn btn-ghost flex-1" data-w="swap" data-i="${W.idx}">Swap</button>` : ''}<button class="btn btn-ghost flex-1" data-w="skip">Skip</button><button class="btn btn-primary flex-[2]" data-w="next">${lastN ? 'Finish' : 'Next'}</button></div></div>`;
 }
 function upd() {
   if (!W || W.phase !== 'run') return; const el = $('#el'); if (el) el.textContent = mmss(Math.floor((Date.now() - W.startedAt) / 1000));
@@ -73,31 +82,35 @@ function click(e) {
     quit: () => { if (confirm('End this workout? Progress so far will be discarded.')) end() },
     txgo: () => { W.tx.running ? tstop(W.tx) : tgo(W.tx); persist(); draw() }, txreset: () => { trs(W.tx); persist(); draw() },
     rest: () => { W.tr.running ? trs(W.tr) : tgo(W.tr); persist(); draw() },
-    sumtab: () => { sumView = b.dataset.v; summary() }, skip, next: logModal, swap, done: end,
-    addset: () => { const s = readSets(); s.push({ ...s[s.length - 1] }); $('#lsets').innerHTML = s.map(rowH(X().tracking)).join('') },
-    nochange: () => commit(prefill(X()), $('#lnote').value), savelog: () => commit(readSets(), $('#lnote').value) })[b.dataset.w]?.();
+    sumtab: () => { sumView = b.dataset.v; summary() }, skip, next: logModal, swap: () => swap(b.dataset.i !== undefined ? +b.dataset.i : W.idx), done: end,
+    addset: () => { const c = document.querySelector(`[data-ex="${b.dataset.k}"]`), s = readSets(c), x = block()[+b.dataset.k]; s.work.push({ ...s.work[s.work.length - 1] }); c.querySelector('.lsets').innerHTML = s.warm.map(rowH(x.tracking, 1)).join('') + s.work.map(rowH(x.tracking)).join('') },
+    nochange: () => commit(block().map(prefill), block().map(x => cueFor(x.exId))),
+    savelog: () => { const cs = [...document.querySelectorAll('[data-ex]')]; commit(cs.map(c => readSets(c)), cs.map(c => c.querySelector('.lnote').value)) } })[b.dataset.w]?.();
 }
-function swap() {
-  const x = X(); pickFor(x.muscle, n => { const old = X(); W.order[W.idx] = { exId: n.id, name: n.name, muscle: n.muscle, tracking: n.tracking, sets: old.sets, reps: old.reps, weight: 0,
-    durationSec: n.tracking === 'timed' ? (old.durationSec || 45) : 0, restSec: old.restSec, cue: cueFor(n.id) }; initTimers(); persist(); draw(); notify() })   // routine template untouched
+function swap(i) {
+  pickFor(W.order[i].muscle, n => { const o = W.order[i]; W.order[i] = { ...o, exId: n.id, name: n.name, muscle: n.muscle, tracking: n.tracking, weight: 0, durationSec: n.tracking === 'timed' ? (o.durationSec || 45) : 0, cue: cueFor(n.id), linkNext: n.tracking === 'timed' ? false : o.linkNext };
+    initTimers(); persist(); draw(); notify() })   // routine template untouched
 }
-function skip() { W.results[W.idx] = { exId: X().exId, name: X().name, tracking: X().tracking, skipped: true, sets: [], note: '' }; advance() }
+function skip() { block().forEach((x, k) => { W.results[W.idx + k] = { exId: x.exId, name: x.name, tracking: x.tracking, skipped: true, sets: [], note: '' } }); advance() }
 
 // ---------- per-set progress popup (fields match tracking type) ----------
-const rowH = t => (s, i) => `<div class="flex items-center gap-2 mb-2" data-s><span class="muted text-sm" style="width:46px">Set ${i + 1}</span>${t === 'timed'
+const rowH = (t, wu) => (s, i) => `<div class="flex items-center gap-2 mb-2" data-s${wu ? ' data-wu="1"' : ''}><span class="muted text-sm" style="width:70px">${wu ? 'Warm-up' : 'Set'} ${i + 1}</span>${t === 'timed'
   ? `<input type="number" inputmode="numeric" data-k="durationSec" value="${s.durationSec}"><span class="muted">s</span>`
   : `${t === 'weighted_reps' ? `<input type="number" inputmode="decimal" step="any" data-k="weight" value="${s.weight}"><span class="muted">kg</span>` : ''}<input type="number" inputmode="numeric" data-k="reps" value="${s.reps}"><span class="muted">reps</span>`}</div>`;
-const readSets = () => [...document.querySelectorAll('#lsets [data-s]')].map(r => Object.fromEntries([...r.querySelectorAll('input')].map(i => [i.dataset.k, +i.value || 0])));
+const readSets = (root = document) => { const g = sel => [...root.querySelectorAll(sel)].map(r => Object.fromEntries([...r.querySelectorAll('input')].map(i => [i.dataset.k, +i.value || 0])));
+  return { warm: g('[data-s][data-wu]'), work: g('[data-s]:not([data-wu])') } };
 function logModal() {
-  const x = X(); C.modal(`<h3 class="text-lg font-bold">Did you make progress?</h3><p class="muted text-sm mb-3">${esc(x.name)} · pre-filled from ${last(x.exId) ? 'last time' : 'your target'}</p>
-  <div id="lsets">${prefill(x).map(rowH(x.tracking)).join('')}</div><button class="chip mb-3" data-w="addset">+ Set</button>
-  <input id="lnote" maxlength="80" placeholder="1-line note / cue" value="${esc(cueFor(x.exId))}" class="mb-4"><div class="flex gap-2"><button class="btn btn-ghost flex-1" data-w="nochange">No change</button><button class="btn btn-primary flex-1" data-w="savelog">Save & next</button></div>`);
+  const b = block(); C.modal(`<h3 class="text-lg font-bold">Did you make progress?</h3>${b.length > 1 ? '<p class="muted text-sm">Superset</p>' : ''}
+  ${b.map((x, k) => { const p = prefill(x); return `<div data-ex="${k}" class="mt-3"><p class="font-semibold mb-1">${esc(x.name)} <span class="muted text-xs">· ${last(x.exId) ? 'from last time' : 'your target'}</span></p><div class="lsets">${p.warm.map(rowH(x.tracking, 1)).join('')}${p.work.map(rowH(x.tracking)).join('')}</div>
+  <button class="chip mb-2" data-w="addset" data-k="${k}">+ Set</button><input class="lnote" maxlength="80" placeholder="1-line note / cue" value="${esc(cueFor(x.exId))}"></div>` }).join('')}
+  <div class="flex gap-2 mt-4"><button class="btn btn-ghost flex-1" data-w="nochange">No change</button><button class="btn btn-primary flex-1" data-w="savelog">Save & next</button></div>`);
 }
-function commit(sets, note) {
-  const x = X(); W.results[W.idx] = { exId: x.exId, name: x.name, tracking: x.tracking, skipped: false, sets, note: note.trim() };
-  if (note.trim() !== cueFor(x.exId)) { setCue(x.exId, note.trim()); C.save('cues') } C.closeModal(); advance();
+function commit(res, notes) {
+  block().forEach((x, k) => { W.results[W.idx + k] = { exId: x.exId, name: x.name, tracking: x.tracking, skipped: false, sets: res[k].work, warmups: res[k].warm, note: notes[k].trim() };
+    if (notes[k].trim() !== cueFor(x.exId)) { setCue(x.exId, notes[k].trim()); C.save('cues') } });
+  C.closeModal(); advance();
 }
-function advance() { W.idx++; if (W.idx >= W.order.length) return finish(); initTimers(); persist(); draw(); notify() }
+function advance() { W.idx = bEnd(W.idx) + 1; if (W.idx >= W.order.length) return finish(); initTimers(); persist(); draw(); notify() }
 
 // ---------- finish, PR detection, summary ----------
 const tot = h => { let vol = 0, reps = 0, dur = 0; for (const e of h.exercises) for (const s of e.sets) { vol += (s.weight || 0) * (s.reps || 0); reps += s.reps || 0; dur += s.durationSec || 0 } return { vol, reps, dur } };
@@ -136,12 +149,12 @@ async function notify() {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try { const reg = await navigator.serviceWorker.ready;
     if (W.phase === 'done') return reg.showNotification('Workout Complete — Show Results', { body: `${W.name} · tap to see your summary`, tag: 'workout', renotify: true, icon: 'icons/icon.svg' });
-    const x = X(); reg.showNotification(`${W.name} · ${W.idx + 1}/${W.order.length}`, { body: `${x.name} — ${target(x)}${x.restSec ? ' · rest ' + x.restSec + 's' : ''}`, tag: 'workout', silent: true, requireInteraction: true, icon: 'icons/icon.svg',
+    const x = X(); reg.showNotification(`${W.name} · ${W.idx + 1}/${W.order.length}`, { body: `${block().map(y => y.name).join(' + ')} — ${target(x)}${x.restSec ? ' · rest ' + x.restSec + 's' : ''}`, tag: 'workout', silent: true, requireInteraction: true, icon: 'icons/icon.svg',
       actions: [{ action: 'next', title: 'Next' }, { action: 'skip', title: 'Skip' }] });   // iOS ignores actions; in-app buttons still work
   } catch { }
 }
 function onMsg(e) {
   if (e.data?.type !== 'notif-action' || !W) return; const a = e.data.action;
   if (W.phase === 'done') return a === 'open' && summary();
-  if (a === 'skip') skip(); else if (a === 'next') commit(prefill(X()), X().cue || '');   // "Next" from the shade = save last values
+  if (a === 'skip') skip(); else if (a === 'next') commit(block().map(prefill), block().map(y => cueFor(y.exId)));   // "Next" from the shade = save last values
 }

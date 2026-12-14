@@ -18,7 +18,7 @@ export function init(ctx) {
   document.addEventListener('change', e => { const t = e.target;
     if (t.dataset?.an === 'ex') { st.ex = t.value; st.metric = ''; C.render() }
     if (t.id === 'bw-file') importBw(t.files[0]) });
-  setInterval(watch, 1500);   // follows the real Firebase auth user, independent of app.js
+  setInterval(watch, 1500); setInterval(() => watchMs(), 1500);   // follows the real Firebase auth user, independent of app.js
 }
 
 // ---------- charts ----------
@@ -56,7 +56,7 @@ export function progressView() {
    ${e1 ? `<div class="flex items-center gap-2 mt-3"><span class="muted text-sm">Est. 1RM</span><b class="text-xl">${e1.toFixed(1)} kg</b>${chg != null ? `<span class="pill">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% in range</span>` : ''}</div>` : ''}
    ${pts.length ? `<div class="an-canvas mt-3"><canvas id="c-ex"></canvas></div>${lastSets ? `<p class="muted text-xs mt-2">Last session: ${lastSets.map(fset).join(', ')}</p>` : ''}` : '<p class="muted mt-4">No sessions in this range.</p>'}`
    : '<p class="muted">Finish a workout to see exercise progression here.</p>'}</section>
-  ${bwCard()}
+  ${bwCard()}${msCard()}
   <section class="glass p-4 mb-4"><b>Personal records</b>${prs.length ? prs.map(p => `<div class="an-row"><span><span class="muted text-xs">${fmt(p.date)}</span><br>${esc(p.name)}</span><span class="pill" style="background:rgba(245,158,11,.15);color:#fbbf24">🏆 ${p.type === 'weight' ? p.value + ' kg' : p.type === 'reps' ? p.value + ' reps @ ' + p.at + ' kg' : p.value + 's'}</span></div>`).join('') : '<p class="muted text-sm mt-2">No records yet. They appear when you beat a previous session.</p>'}</section>
   <section class="glass p-4"><b>Session history</b>${C.S.history.length ? C.S.history.slice(0, 20).map(h => `<button class="an-row" data-an="sess" data-id="${h.id}"><span><span class="muted text-xs">${fmt(h.date)}</span><br>${esc(h.routineName)}</span><span class="muted text-sm">${Math.round(h.actualSec / 60)} min${h.prs?.length ? ' · 🏆' + h.prs.length : ''}</span></button>`).join('') : '<p class="muted text-sm mt-2">No sessions yet.</p>'}</section></div>`;
 }
@@ -64,6 +64,7 @@ function mount() {
   if (C.S.tab !== 'progress') return;
   if (view.pts.length) mk('c-ex', { type: 'line', data: { labels: view.pts.map(p => fmt(p.date)), datasets: [line(view.pts.map(p => p[view.metric]), '#34d399')] }, options: base(view.unit) });
   if (bw.length > 1) mk('c-bw', { type: 'line', data: { labels: bw.map(b => fmt(b.date)), datasets: [line(bw.map(b => b.kg), '#34d399', true)] }, options: base('', true) });
+  mountMs();
 }
 
 // ---------- bodyweight ----------
@@ -85,7 +86,10 @@ function click(e) {
       bw.push({ date: d, kg }); saveBw([{ date: d, kg: Math.round(kg * 10) / 10 }]); C.render(); C.toast('Weight logged') },
     bwdel: () => { bw = bw.filter(x => x.date !== v); lset('bodyweight', bw); syncDrop(v); C.render() },
     bwexp: () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'fitflow', type: 'bodyweight', exported: isoD(new Date()), entries: bw }, null, 1)], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = `fitflow-bodyweight-${isoD(new Date())}.json`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 3000) },
-    bwimp: () => document.getElementById('bw-file').click() })[a]?.();
+    bwimp: () => document.getElementById('bw-file').click(),
+    msadd: () => { const d = document.getElementById('ms-date').value, e = { date: d }; for (const k in MF) { const v = +document.getElementById('ms-' + k).value; if (v) e[k] = v }
+      const ok = cleanMs([e]); if (!d || !ok.length) return C.toast('Enter a date and at least one value between 5 and 300 cm'); mergeMeasurements(ok); C.render(); C.toast('Measurements logged') },
+    mssel: () => { msSel = v; C.render() }, msdel: () => { ms = ms.filter(m => m.date !== v); lset('measurements', ms); msDrop(v); C.render() } })[a]?.();
 }
 async function importBw(f) {
   if (!f) return; try { const j = JSON.parse(await f.text()), arr = Array.isArray(j) ? j : j.entries, ok = clean(arr || []); if (!ok.length) throw 0;
@@ -124,3 +128,35 @@ export function summaryChart(entry, prevEx) {
 // ---------- used by settings.js (full backup) ----------
 export const getBodyweight = () => bw;
 export function mergeBodyweight(list) { const ok = clean(list); if (!ok.length) return 0; bw = clean([...bw, ...ok]); lset('bodyweight', bw); syncPush(ok); return ok.length }
+
+// ---------- body measurements (cm): users/{uid}/measurements/{date} {date, waist?, chest?, hips?, arm?, thigh?} ----------
+const MF = { waist: 'Waist', chest: 'Chest', hips: 'Hips', arm: 'Arm', thigh: 'Thigh' };
+let ms = ls('measurements', []), msSel = 'waist', unsubMs = null, curMs = null;
+const cleanMs = a => [...new Map(a.filter(e => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date)).map(e => { const o = { date: e.date }; for (const k in MF) { const v = +e[k]; if (v >= 5 && v <= 300) o[k] = Math.round(v * 10) / 10 } return o }).filter(o => Object.keys(o).length > 1).map(o => [o.date, o])).values()].sort((x, y) => x.date.localeCompare(y.date));
+const msPush = list => { const u = uid(); if (u) list.forEach(e => fb.m.setDoc(fb.m.doc(fb.db, `users/${u}/measurements/${e.date}`), e).catch(console.warn)) };
+const msDrop = d => { const u = uid(); if (u) fb.m.deleteDoc(fb.m.doc(fb.db, `users/${u}/measurements/${d}`)).catch(console.warn) };
+export const getMeasurements = () => ms;
+export function mergeMeasurements(list) { const ok = cleanMs(list); if (!ok.length) return 0; const m = new Map(ms.map(e => [e.date, e])); ok.forEach(e => m.set(e.date, { ...m.get(e.date), ...e })); ms = cleanMs([...m.values()]); lset('measurements', ms); msPush(ok.map(e => m.get(e.date))); return ok.length }
+function watchMs() {
+  const u = uid() || null; if (u === curMs) return; unsubMs?.(); unsubMs = null; curMs = u; if (!u) return; let first = true;
+  unsubMs = fb.m.onSnapshot(fb.m.collection(fb.db, `users/${u}/measurements`), s => { if (s.metadata.fromCache) return; const cloud = s.docs.map(d => d.data()), before = JSON.stringify(ms);
+    if (first) { first = false; const m = new Map(cloud.map(e => [e.date, e])), extra = ms.filter(e => !m.has(e.date)); ms.forEach(e => { if (m.has(e.date)) m.set(e.date, { ...e, ...m.get(e.date) }) }); ms = cleanMs([...m.values(), ...extra]); if (extra.length) msPush(extra) } else ms = cleanMs(cloud);
+    lset('measurements', ms); if (JSON.stringify(ms) !== before && C.S.tab === 'progress' && !document.querySelector('#player')) C.render() });
+}
+function msCard() {
+  const have = ms.some(m => m[msSel] != null) && bw.length, nm = MF[msSel].toLowerCase();
+  return `<section class="glass p-4 mb-4"><b>Body measurements</b><p class="muted text-xs mt-1">In cm. Fill in whichever you measured.</p>
+  <div class="grid grid-cols-3 gap-2 mt-3">${Object.entries(MF).map(([k, l]) => `<label class="text-[11px] muted">${l}<input type="number" step="0.1" inputmode="decimal" id="ms-${k}" style="padding:0 8px;min-height:44px"></label>`).join('')}<label class="text-[11px] muted">Date<input type="date" id="ms-date" value="${isoD(new Date())}" style="padding:0 6px;min-height:44px"></label></div>
+  <button class="btn btn-primary w-full mt-3" style="min-height:46px" data-an="msadd">Log measurements</button>
+  <div class="row mt-4">${Object.entries(MF).map(([k, l]) => `<button class="chip ${k === msSel ? 'on' : ''}" data-an="mssel" data-v="${k}">${l}</button>`).join('')}</div>
+  ${have ? `<div class="an-canvas mt-3"><canvas id="c-ms"></canvas></div><p class="muted text-xs mt-2">Weight (kg, left axis) against ${nm} (cm, right axis).</p>` : `<p class="muted text-sm mt-3">Log your weight and at least one ${nm} measurement to compare them here.</p>`}
+  ${[...ms].reverse().slice(0, 3).map(m => `<div class="an-row"><span>${fmt(m.date)}</span><span class="muted text-xs">${Object.keys(MF).filter(k => m[k] != null).map(k => MF[k] + ' ' + m[k]).join(' · ')} <button data-an="msdel" data-v="${m.date}" class="px-2">✕</button></span></div>`).join('')}</section>`;
+}
+function mountMs() {
+  if (!document.getElementById('c-ms')) return;
+  const dates = [...new Set([...bw.map(b => b.date), ...ms.filter(m => m[msSel] != null).map(m => m.date)])].sort(), bm = new Map(bw.map(b => [b.date, b.kg])), mm = new Map(ms.map(m => [m.date, m[msSel]]));
+  const o = base('kg'); o.plugins.legend = { display: true, labels: { color: '#c9c9d6' } }; o.scales.y.ticks.color = '#34d399';
+  o.scales.y2 = { position: 'right', grid: { drawOnChartArea: false }, ticks: { color: '#a78bfa' }, title: { display: true, text: 'cm', color: '#8b8ba0' } };
+  const ds = (label, map, col, ax) => ({ label, data: dates.map(d => map.get(d) ?? null), borderColor: col, backgroundColor: col, borderWidth: 2.5, tension: .3, pointRadius: 3, spanGaps: true, yAxisID: ax });
+  mk('c-ms', { type: 'line', data: { labels: dates.map(fmt), datasets: [ds('Weight', bm, '#34d399', 'y'), ds(MF[msSel], mm, '#a78bfa', 'y2')] }, options: o });
+}
