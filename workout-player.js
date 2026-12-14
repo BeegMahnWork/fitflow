@@ -1,5 +1,6 @@
 import { getEx, cueFor, setCue, thumb } from './exercises-db.js';
 import { pickFor } from './planner.js';
+import { summaryChart } from './analytics.js';
 let C, W = null, tick = null, lock = null, actx = null, mute = localStorage.getItem('ff:mute') === '1';
 const $ = s => document.querySelector(s), mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -29,7 +30,7 @@ function open() {
   let p = $('#player'); if (!p) { p = document.createElement('div'); p.id = 'player'; document.body.append(p) }
   wake(); clearInterval(tick); tick = setInterval(upd, 250); draw(); notify();
 }
-function end() { clearInterval(tick); $('#player')?.remove(); unwake(); localStorage.removeItem('ff:active'); W = null; navigator.serviceWorker?.ready.then(r => r.getNotifications({ tag: 'workout' }).then(n => n.forEach(x => x.close()))).catch(() => { }); C.render() }
+function end() { sumView = 'stats'; clearInterval(tick); $('#player')?.remove(); unwake(); localStorage.removeItem('ff:active'); W = null; navigator.serviceWorker?.ready.then(r => r.getNotifications({ tag: 'workout' }).then(n => n.forEach(x => x.close()))).catch(() => { }); C.render() }
 
 // ---------- audio / wake lock ----------
 function unlock() { try { actx ??= new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume() } catch { } }
@@ -72,7 +73,7 @@ function click(e) {
     quit: () => { if (confirm('End this workout? Progress so far will be discarded.')) end() },
     txgo: () => { W.tx.running ? tstop(W.tx) : tgo(W.tx); persist(); draw() }, txreset: () => { trs(W.tx); persist(); draw() },
     rest: () => { W.tr.running ? trs(W.tr) : tgo(W.tr); persist(); draw() },
-    skip, next: logModal, swap, done: end,
+    sumtab: () => { sumView = b.dataset.v; summary() }, skip, next: logModal, swap, done: end,
     addset: () => { const s = readSets(); s.push({ ...s[s.length - 1] }); $('#lsets').innerHTML = s.map(rowH(X().tracking)).join('') },
     nochange: () => commit(prefill(X()), $('#lnote').value), savelog: () => commit(readSets(), $('#lnote').value) })[b.dataset.w]?.();
 }
@@ -112,17 +113,22 @@ function findPRs(res) {
 function finish() {
   const now = Date.now(), res = W.results.filter(Boolean), prev = C.S.history.find(h => h.routineId === W.rid);
   const entry = { id: 'h' + now.toString(36), date: iso(new Date()), routineId: W.rid, routineName: W.name, startedAt: W.startedAt, endedAt: now, actualSec: Math.round((now - W.startedAt) / 1000), estSec: W.estSec, exercises: res, prs: findPRs(res) };
-  W.prevTot = prev ? tot(prev) : null; W.entry = entry; W.phase = 'done'; C.S.history.unshift(entry); C.save('history', [entry]);
+  W.prevTot = prev ? tot(prev) : null; W.prevEx = prev ? prev.exercises : null; W.entry = entry; W.phase = 'done'; C.S.history.unshift(entry); C.save('history', [entry]);
   unwake(); persist(); draw(); notify();
 }
+let sumView = 'stats';
 function summary() {
   const e = W.entry, t = tot(e), p = W.prevTot, min = s => Math.round(s / 60);
   const row = (l, v, pv, u) => v || pv ? `<div class="flex justify-between py-2 border-t" style="border-color:var(--line)"><span class="muted">${l}</span><span><b>${Math.round(v)}${u}</b>${pv != null ? ` <span class="text-xs ${v >= pv ? '' : 'muted'}" style="${v >= pv ? 'color:var(--emerald)' : ''}">${v >= pv ? '▲' : '▼'} ${Math.abs(Math.round(v - pv))}</span>` : ''}</span></div>` : '';
+  const stats = `<div class="glass p-5 mt-4"><div class="flex justify-between"><span class="muted">Duration</span><span><b>${min(e.actualSec)} min</b> <span class="muted text-xs">est. ${min(e.estSec)}</span></span></div>
+  ${row('Volume (kg)', t.vol, p?.vol, ' kg')}${row('Total reps', t.reps, p?.reps, '')}${row('Hold time', t.dur, p?.dur, 's')}<p class="muted text-xs mt-3">${p ? 'Arrows compare with your last session of this routine.' : 'First session of this routine, so there is nothing to compare yet.'}</p></div>`;
+  const chart = `<div class="glass p-4 mt-4"><div class="an-canvas"><canvas id="c-sum"></canvas></div><p class="muted text-xs mt-2">Volume per exercise: kg × reps for weighted lifts, reps for bodyweight, seconds for holds.${W.prevEx ? '' : ' No previous session to compare yet.'}</p></div>`;
   $('#player').innerHTML = `<div class="pl-in enter"><h1 class="text-2xl font-bold mt-4">Workout complete</h1><p class="muted">${esc(e.routineName)}</p>
-  <div class="glass p-5 mt-4"><div class="flex justify-between"><span class="muted">Duration</span><span><b>${min(e.actualSec)} min</b> <span class="muted text-xs">est. ${min(e.estSec)}</span></span></div>
-  ${row('Volume (kg)', t.vol, p?.vol, ' kg')}${row('Total reps', t.reps, p?.reps, '')}${row('Hold time', t.dur, p?.dur, 's')}<p class="muted text-xs mt-3">${p ? 'Arrows compare with your last session of this routine.' : 'First session of this routine, so there is nothing to compare yet.'}</p></div>
+  <div class="flex gap-2 mt-4"><button class="chip ${sumView === 'stats' ? 'on' : ''}" data-w="sumtab" data-v="stats">Stats</button><button class="chip ${sumView === 'chart' ? 'on' : ''}" data-w="sumtab" data-v="chart">Chart</button></div>
+  ${sumView === 'chart' ? chart : stats}
   ${e.prs.length ? `<div class="glass p-5 mt-4"><b>Personal records</b><div class="flex flex-wrap gap-2 mt-3">${e.prs.map(r => `<span class="pr">🏆 New PR · ${esc(r.name)} ${r.type === 'weight' ? r.value + ' kg' : r.type === 'reps' ? r.value + ' reps @ ' + r.at + ' kg' : r.value + 's'}</span>`).join('')}</div></div>` : ''}
   <button class="btn btn-primary w-full mt-5" data-w="done">Done</button></div>`;
+  if (sumView === 'chart') requestAnimationFrame(() => summaryChart(e, W.prevEx));
 }
 
 // ---------- notification with quick actions ----------

@@ -1,6 +1,7 @@
 import * as planner from './planner.js';
 import * as player from './workout-player.js';
 import * as exdb from './exercises-db.js';
+import * as analytics from './analytics.js';
 import { fb, initFirebase, signInGoogle, signInEmail, signUpEmail, resetPassword, signOutUser, onUser } from './firebase-config.js';
 const $ = s => document.querySelector(s), DAYS = ['mon','tue','wed','thu','fri','sat','sun'], LBL = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const LS = { get:(k,d)=>{try{return JSON.parse(localStorage.getItem('ff:'+k))??d}catch{return d}}, set:(k,v)=>localStorage.setItem('ff:'+k,JSON.stringify(v)) };
@@ -54,7 +55,7 @@ const views = {
        <span class="dot ${done(wk[i])?'done':''}">${done(wk[i])?'<i data-lucide="check" width="16"></i>':''}</span><span class="text-[11px] muted truncate w-full text-center">${rr?rr.name+' · '+estMin(rr)+'m':'Rest'}</span></button>`}).join('')}</div></section></div>`;
   },
   workouts:()=>planner.workoutsView(),
-  progress:()=>`<div class="enter"><h1 class="text-2xl font-bold mb-4">Progress</h1><div class="glass p-5"><p class="muted">Charts and PR history arrive in Step 4. Finish a workout to see data here.</p></div></div>`,
+  progress:()=>analytics.progressView(),
   profile:()=>`<div class="enter"><h1 class="text-2xl font-bold mb-4">Profile</h1><div class="glass p-5"><p class="muted text-sm">Account & Sync</p>
     <b class="block mt-1">${S.user ? (S.user.email || S.user.displayName) : 'Local mode (this device only)'}</b>
     ${S.user ? `<p class="muted text-xs mt-1">Signed in permanently · cloud sync active</p>` : ''}
@@ -230,6 +231,7 @@ function listen(){
 
 planner.init({S,modal,closeModal,toast,render,icons,estMin,save,remove});
 player.init({S,modal,closeModal,toast,render,icons,estMin,save});
+analytics.init({S,modal,closeModal,toast,render,icons});
 
 // ---------- boot ----------
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
