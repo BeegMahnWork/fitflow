@@ -1,14 +1,15 @@
-// Progress tab: exercise progression charts (incl. Est. 1RM), 1RM leaderboard, weekly muscle-group volume, PR history, session history, bodyweight & measurements.
+// Progress tab: exercise progression charts (incl. Est. 1RM, Time & Distance), 1RM leaderboard, weekly muscle-group volume, PR history, session history, bodyweight & measurements.
 import { fb } from './firebase-config.js';
 import { getEx, MUSCLES } from './exercises-db.js';
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem('ff:' + k)) ?? d } catch { return d } }, lset = (k, v) => localStorage.setItem('ff:' + k, JSON.stringify(v));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const isoD = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const fmt = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const fmtDur = s => s >= 60 ? `${Math.floor(s / 60)}m${s % 60 ? ' ' + (s % 60) + 's' : ''}` : `${s}s`;
 let C, bw = ls('bodyweight', []), st = { ex: '', metric: '', range: '3M', mvWeek: 'this', mvTarget: ls('mvTarget', 10) }, view = { pts: [] }, charts = {}, unsub = null, curUid = null;
-const METRICS = { weighted_reps: { weight: ['Top set', 'kg'], e1rm: ['Est. 1RM', 'kg'], vol: ['Volume', 'kg·reps'], reps: ['Best reps', 'reps'] }, bodyweight_reps: { reps: ['Best set', 'reps'], vol: ['Total reps', 'reps'] }, timed: { dur: ['Longest hold', 's'] } };
+const METRICS = { weighted_reps: { weight: ['Top set', 'kg'], e1rm: ['Est. 1RM', 'kg'], vol: ['Volume', 'kg·reps'], reps: ['Best reps', 'reps'] }, bodyweight_reps: { reps: ['Best set', 'reps'], vol: ['Total reps', 'reps'] }, timed: { durMin: ['Time', 'min'], dist: ['Distance', 'km'], pace: ['Avg pace', 'min/km'] } };
 const DAYS = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, All: 0 };
-const fset = s => s.durationSec != null ? s.durationSec + 's' : (s.weight ? s.weight + 'kg×' : '') + s.reps;
+const fset = s => s.durationSec != null ? fmtDur(s.durationSec) + (s.distanceKm > 0 ? ` · ${s.distanceKm} km` : '') : (s.weight ? s.weight + 'kg×' : '') + s.reps;
 
 export function init(ctx) {
   C = ctx;
@@ -27,7 +28,7 @@ const grad = (c, col) => { const a = c.chart.chartArea; if (!a) return col + '33
 const rise = { animation: { duration: 900, easing: 'easeOutCubic' }, animations: { y: { from: c => c.type === 'data' ? c.chart.scales.y.getPixelForValue(c.chart.scales.y.min) : undefined } } };
 const base = (unit, mini) => ({ responsive: true, maintainAspectRatio: false, ...rise, plugins: { legend: { display: false } },
   scales: { x: { display: !mini, grid: { display: false }, ticks: { color: '#8b8ba0', maxTicksLimit: 6 } }, y: { display: !mini, grid: { color: 'rgba(255,255,255,.06)' }, ticks: { color: '#8b8ba0' }, title: { display: !!unit && !mini, text: unit, color: '#8b8ba0' } } } });
-const line = (data, col, mini) => ({ data, borderColor: col, borderWidth: 2.5, tension: .35, pointRadius: mini ? 0 : 3, pointBackgroundColor: col, fill: true, backgroundColor: c => grad(c, col) });
+const line = (data, col, mini) => ({ data, borderColor: col, borderWidth: 2.5, tension: .35, pointRadius: mini ? 0 : 3, pointBackgroundColor: col, fill: true, spanGaps: true, backgroundColor: c => grad(c, col) });
 function mk(id, cfg) { const el = document.getElementById(id); if (!el || !window.Chart) return; charts[id]?.destroy(); charts[id] = new Chart(el, cfg) }
 
 // ---------- data ----------
@@ -35,8 +36,12 @@ const exList = () => { const m = new Map(); for (const h of C.S.history) for (co
 function series(id) {
   const out = []; for (const h of [...C.S.history].sort((a, b) => a.endedAt - b.endedAt)) {
     const e = h.exercises.find(x => x.exId === id && !x.skipped && x.sets?.length); if (!e) continue; const s = e.sets, r = s.map(x => x.reps || 0);
+    const totalSec = s.reduce((a, x) => a + (x.durationSec || 0), 0);
+    const totalDist = Math.round(s.reduce((a, x) => a + (x.distanceKm || 0), 0) * 100) / 100;
+    const pace = totalDist > 0 && totalSec > 0 ? Math.round((totalSec / 60 / totalDist) * 100) / 100 : null;
     out.push({ date: h.date, tracking: e.tracking, weight: Math.max(...s.map(x => x.weight || 0)), reps: Math.max(...r), vol: e.tracking === 'weighted_reps' ? s.reduce((a, x) => a + (x.weight || 0) * (x.reps || 0), 0) : r.reduce((a, b) => a + b, 0),
-      dur: Math.max(...s.map(x => x.durationSec || 0)), e1rm: Math.round(Math.max(...s.map(x => (x.weight || 0) * (1 + (x.reps || 0) / 30))) * 10) / 10, sets: s }) }
+      dur: Math.max(...s.map(x => x.durationSec || 0)), durMin: Math.round((totalSec / 60) * 100) / 100, dist: totalDist, pace,
+      e1rm: Math.round(Math.max(...s.map(x => (x.weight || 0) * (1 + (x.reps || 0) / 30))) * 10) / 10, sets: s }) }
   return out;
 }
 
@@ -111,22 +116,31 @@ export function progressView() {
   let all = st.ex ? series(st.ex) : [], d = DAYS[st.range], cut = d ? isoD(new Date(Date.now() - d * 864e5)) : '', pts = all.filter(p => !cut || p.date >= cut);
   const mm = METRICS[all[0]?.tracking] || {}; if (!mm[st.metric]) st.metric = Object.keys(mm)[0] || '';
   view = { pts, metric: st.metric, unit: mm[st.metric]?.[1] };
+  const isTimed = all[0]?.tracking === 'timed';
   const e1 = pts.length && pts[0].tracking === 'weighted_reps' ? pts[pts.length - 1].e1rm : 0, chg = pts.length > 1 && pts[0].e1rm ? (pts[pts.length - 1].e1rm / pts[0].e1rm - 1) * 100 : null, lastSets = all[all.length - 1]?.sets;
+  const bestDist = isTimed && pts.length ? Math.max(...pts.map(p => p.dist || 0)) : 0;
+  const bestTime = isTimed && pts.length ? Math.max(...pts.map(p => Math.round((p.durMin || 0) * 60))) : 0;
+  const hasDist = !isTimed || st.metric !== 'dist' || pts.some(p => (p.dist || 0) > 0);
+  const hasPace = !isTimed || st.metric !== 'pace' || pts.some(p => p.pace != null);
   const prs = C.S.history.flatMap(h => (h.prs || []).map(p => ({ ...p, date: h.date }))).slice(0, 15);
   return `<div class="enter"><h1 class="text-2xl font-bold mb-4">Progress</h1>
   <section class="glass p-4 mb-4">${exs.length ? `<select data-an="ex">${exs.map(([id, n]) => `<option value="${id}" ${id === st.ex ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
    <div class="row mt-3">${Object.entries(mm).map(([k, [l]]) => `<button class="chip ${k === st.metric ? 'on' : ''}" data-an="metric" data-v="${k}">${l}</button>`).join('')}</div>
    <div class="row mt-2">${Object.keys(DAYS).map(r => `<button class="chip ${r === st.range ? 'on' : ''}" data-an="range" data-v="${r}">${r}</button>`).join('')}</div>
    ${e1 ? `<div class="flex items-center gap-2 mt-3"><span class="muted text-sm">Est. 1RM</span><b class="text-xl">${e1.toFixed(1)} kg</b>${chg != null ? `<span class="pill">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% in range</span>` : ''}</div>` : ''}
-   ${pts.length ? `<div class="an-canvas mt-3"><canvas id="c-ex"></canvas></div>${lastSets ? `<p class="muted text-xs mt-2">Last session: ${lastSets.map(fset).join(', ')}</p>` : ''}` : '<p class="muted mt-4">No sessions in this range.</p>'}`
+   ${isTimed && pts.length ? `<div class="flex flex-wrap items-center gap-2 mt-3"><span class="pill">Best time: ${fmtDur(bestTime)}</span>${bestDist > 0 ? `<span class="pill" style="color:var(--cyan);background:rgba(34,211,238,.12)">Best distance: ${bestDist} km</span>` : ''}</div>` : ''}
+   ${pts.length && hasDist && hasPace ? `<div class="an-canvas mt-3"><canvas id="c-ex"></canvas></div>${lastSets ? `<p class="muted text-xs mt-2">Last session: ${lastSets.map(fset).join(', ')}</p>` : ''}` : `<p class="muted mt-4">${!pts.length ? 'No sessions in this range.' : 'No distance logged for this exercise in this range yet.'}</p>`}`
    : '<p class="muted">Finish a workout to see exercise progression here.</p>'}</section>
   ${oneRmCard()}${muscleVolumeCard()}${bwCard()}${msCard()}
-  <section class="glass p-4 mb-4"><b>Personal records</b>${prs.length ? prs.map(p => `<div class="an-row"><span><span class="muted text-xs">${fmt(p.date)}</span><br>${esc(p.name)}</span><span class="pill" style="background:rgba(245,158,11,.15);color:#fbbf24">🏆 ${p.type === 'weight' ? p.value + ' kg' : p.type === 'reps' ? p.value + ' reps @ ' + p.at + ' kg' : p.value + 's'}</span></div>`).join('') : '<p class="muted text-sm mt-2">No records yet. They appear when you beat a previous session.</p>'}</section>
+  <section class="glass p-4 mb-4"><b>Personal records</b>${prs.length ? prs.map(p => `<div class="an-row"><span><span class="muted text-xs">${fmt(p.date)}</span><br>${esc(p.name)}</span><span class="pill" style="background:rgba(245,158,11,.15);color:#fbbf24">🏆 ${p.type === 'weight' ? p.value + ' kg' : p.type === 'reps' ? p.value + ' reps @ ' + p.at + ' kg' : p.type === 'distance' ? p.value + ' km' : fmtDur(p.value)}</span></div>`).join('') : '<p class="muted text-sm mt-2">No records yet. They appear when you beat a previous session.</p>'}</section>
   <section class="glass p-4"><b>Session history</b>${C.S.history.length ? C.S.history.slice(0, 20).map(h => `<button class="an-row" data-an="sess" data-id="${h.id}"><span><span class="muted text-xs">${fmt(h.date)}</span><br>${esc(h.routineName)}</span><span class="muted text-sm">${Math.round(h.actualSec / 60)} min${h.prs?.length ? ' · 🏆' + h.prs.length : ''}</span></button>`).join('') : '<p class="muted text-sm mt-2">No sessions yet.</p>'}</section></div>`;
 }
 function mount() {
   if (C.S.tab !== 'progress') return;
-  if (view.pts.length) mk('c-ex', { type: 'line', data: { labels: view.pts.map(p => fmt(p.date)), datasets: [line(view.pts.map(p => p[view.metric]), '#34d399')] }, options: base(view.unit) });
+  if (view.pts.length && document.getElementById('c-ex')) {
+    const col = view.metric === 'dist' ? '#22d3ee' : view.metric === 'pace' ? '#a78bfa' : '#34d399';
+    mk('c-ex', { type: 'line', data: { labels: view.pts.map(p => fmt(p.date)), datasets: [line(view.pts.map(p => p[view.metric]), col)] }, options: base(view.unit) });
+  }
   if (bw.length > 1) mk('c-bw', { type: 'line', data: { labels: bw.map(b => fmt(b.date)), datasets: [line(bw.map(b => b.kg), '#34d399', true)] }, options: base('', true) });
   mountMs();
 }
