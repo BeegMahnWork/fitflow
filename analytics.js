@@ -120,3 +120,7 @@ export function summaryChart(entry, prevEx) {
   const o = base(''); o.plugins.legend = { display: !!prevEx, labels: { color: '#c9c9d6' } }; o.scales.y.beginAtZero = true; delete o.animations;
   mk('c-sum', { type: 'bar', data: { labels: cur.map(e => e.name.length > 12 ? e.name.slice(0, 11) + '…' : e.name), datasets: ds }, options: o });
 }
+
+// ---------- used by settings.js (full backup) ----------
+export const getBodyweight = () => bw;
+export function mergeBodyweight(list) { const ok = clean(list); if (!ok.length) return 0; bw = clean([...bw, ...ok]); lset('bodyweight', bw); syncPush(ok); return ok.length }

@@ -1,5 +1,5 @@
-const V = 'fitflow-v7', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json','icons/icon.svg','data/exercises.json',
- 'exercises-db.js','planner.js','workout-player.js','analytics.js'];
+const V = 'fitflow-v8', CORE = ['./','index.html','styles.css','app.js','firebase-config.js','manifest.json','icons/icon.svg','data/exercises.json',
+ 'exercises-db.js','planner.js','workout-player.js','analytics.js','settings.js'];
 const CDN = ['https://cdn.tailwindcss.com/3.4.17','https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js','https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
  ...['app','auth','firestore'].map(n => `https://www.gstatic.com/firebasejs/10.12.2/firebase-${n}.js`)];
 self.addEventListener('install', e => e.waitUntil((async () => {
@@ -17,7 +17,7 @@ self.addEventListener('fetch', e => {
     return hit || net;                                                      // cache-first, refresh in background
   }));
 });
-// Notification actions (Next/Skip wired fully in the workout-player step)
+// Notification actions
 self.addEventListener('message', e => { if (e.data?.type === 'notify') self.registration.showNotification(e.data.title, e.data.opts || {}); });
 self.addEventListener('notificationclick', e => {
   e.notification.close(); const act = e.action || 'open';
@@ -27,3 +27,13 @@ self.addEventListener('notificationclick', e => {
     if (act === 'open') return cs[0].focus();                              // Next/Skip stay in the background
   }));
 });
+// ---- 07:00 reminder via Periodic Background Sync (Chromium installed PWAs; best effort) ---
+const kv = (m, k, v) => new Promise((res, rej) => { const o = indexedDB.open('ff', 1); o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => rej(o.error);
+  o.onsuccess = () => { const s = o.result.transaction('kv', m).objectStore('kv'), r = m === 'readonly' ? s.get(k) : s.put(v, k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) } });
+self.addEventListener('periodicsync', e => { if (e.tag !== 'morning-reminder') return; e.waitUntil((async () => {
+  const rm = await kv('readonly', 'reminder'); if (!rm?.enabled) return;
+  const n = new Date(), day = ['sun','mon','tue','wed','thu','fri','sat'][n.getDay()], today = new Date(n.getTime() - n.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  if (n.getHours() < 7 || n.getHours() >= 11 || await kv('readonly', 'lastReminder') === today) return;
+  const r = rm.days?.[day]; if (!r) return; await kv('readwrite', 'lastReminder', today);
+  return self.registration.showNotification(`Today: ${r.name}`, { body: `~${r.min} min · ${r.n} exercises. Let's go!`, tag: 'morning', icon: 'icons/icon.svg' });
+})()) });

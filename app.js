@@ -2,6 +2,7 @@ import * as planner from './planner.js';
 import * as player from './workout-player.js';
 import * as exdb from './exercises-db.js';
 import * as analytics from './analytics.js';
+import * as settings from './settings.js';
 import { fb, initFirebase, signInGoogle, signInEmail, signUpEmail, resetPassword, signOutUser, onUser } from './firebase-config.js';
 const $ = s => document.querySelector(s), DAYS = ['mon','tue','wed','thu','fri','sat','sun'], LBL = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const LS = { get:(k,d)=>{try{return JSON.parse(localStorage.getItem('ff:'+k))??d}catch{return d}}, set:(k,v)=>localStorage.setItem('ff:'+k,JSON.stringify(v)) };
@@ -42,7 +43,7 @@ const views = {
     const name = S.user?.displayName?.split(' ')[0] || S.user?.email?.split('@')[0] || 'there';
     return `<div class="enter">
      <div class="flex items-center justify-between"><div><h1 class="text-2xl font-bold">Hello, ${name}</h1><p class="muted text-sm">Ready for today's session?</p></div>
-      <div class="glass px-4 py-2 flex items-center gap-2"><span class="text-2xl">🔥</span><b class="text-xl">0</b><span class="muted text-xs leading-tight">week<br>streak</span></div></div>
+      <div class="glass px-4 py-2 flex items-center gap-2"><span class="text-2xl">🔥</span><b class="text-xl">${settings.streak()}</b><span class="muted text-xs leading-tight">week<br>streak</span></div></div>
      <section class="glass p-5 mt-5" style="border-color:rgba(34,211,238,.35)">
       ${r?`<p class="muted text-sm">Today's workout</p><h2 class="text-xl font-bold">${r.name}</h2>
        <p class="muted text-sm mb-3">${r.type} · ~${estMin(r)} min · ${r.exercises.length} exercises</p>
@@ -60,7 +61,7 @@ const views = {
     <b class="block mt-1">${S.user ? (S.user.email || S.user.displayName) : 'Local mode (this device only)'}</b>
     ${S.user ? `<p class="muted text-xs mt-1">Signed in permanently · cloud sync active</p>` : ''}
     <button class="btn btn-ghost w-full mt-4" id="acct">${S.user ? 'Sign out' : 'Sign in to sync'}</button></div>
-    <p class="muted text-sm mt-4">Bodyweight log, streak target and backup export arrive in Step 5.</p></div>`
+    ${settings.profileSection()}</div>`
 };
 function render(){
   $('#view').innerHTML = views[S.tab]();
@@ -232,6 +233,7 @@ function listen(){
 planner.init({S,modal,closeModal,toast,render,icons,estMin,save,remove});
 player.init({S,modal,closeModal,toast,render,icons,estMin,save});
 analytics.init({S,modal,closeModal,toast,render,icons});
+settings.init({S,modal,closeModal,toast,render,icons,estMin,save});
 
 // ---------- boot ----------
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
