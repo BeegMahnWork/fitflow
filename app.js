@@ -1,3 +1,5 @@
+import * as planner from './planner.js';
+import * as exdb from './exercises-db.js';
 import { fb, initFirebase, signInGoogle, signInEmail, signUpEmail, signOutUser, onUser } from './firebase-config.js';
 const $ = s => document.querySelector(s), DAYS = ['mon','tue','wed','thu','fri','sat','sun'], LBL = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const LS = { get:(k,d)=>{try{return JSON.parse(localStorage.getItem('ff:'+k))??d}catch{return d}}, set:(k,v)=>localStorage.setItem('ff:'+k,JSON.stringify(v)) };
@@ -37,8 +39,7 @@ const views = {
       <div class="flex gap-1">${DAYS.map((d,i)=>{const rr=routine(S.schedule[d]);return `<button class="day ${i===t?'today':''}" data-day="${i}"><span class="muted">${LBL[i]}</span>
        <span class="dot ${done(wk[i])?'done':''}">${done(wk[i])?'<i data-lucide="check" width="16"></i>':''}</span><span class="text-[10px] muted truncate w-full text-center">${rr?rr.name+' · '+estMin(rr)+'m':'Rest'}</span></button>`}).join('')}</div></section></div>`;
   },
-  workouts:()=>`<div class="enter"><h1 class="text-2xl font-bold mb-4">Workouts</h1>${S.routines.map(r=>`<div class="glass p-4 mb-3 flex justify-between items-center"><div><b>${r.name}</b><p class="muted text-sm">${r.type} · ~${estMin(r)} min</p></div><button class="btn btn-ghost" data-start="${r.id}" style="min-height:44px">Start</button></div>`).join('')}
-    <p class="muted text-sm mt-4">Exercise library (870+), routine builder and schedule editor arrive in Step 2.</p></div>`,
+  workouts:()=>planner.workoutsView(),
   progress:()=>`<div class="enter"><h1 class="text-2xl font-bold mb-4">Progress</h1><div class="glass p-5"><p class="muted">Charts and PR history arrive in Step 4. Finish a workout to see data here.</p></div></div>`,
   profile:()=>`<div class="enter"><h1 class="text-2xl font-bold mb-4">Profile</h1><div class="glass p-5"><p class="muted text-sm">Mode</p>
     <b>${S.user?S.user.email||S.user.displayName:'Local mode (this device only)'}</b>
@@ -58,7 +59,7 @@ document.addEventListener('click',e=>{
   else if(b.id==='any') modal(`<h3 class="text-lg font-bold mb-3">Start any routine</h3>${S.routines.map(r=>`<button class="btn btn-ghost w-full mb-2 justify-between" data-start="${r.id}"><span>${r.name}</span><span class="muted text-sm">~${estMin(r)} min</span></button>`).join('')}`);
   else if(b.dataset.day){ const i=+b.dataset.day, r=routine(S.schedule[DAYS[i]]);
     modal(`<h3 class="text-lg font-bold">${LBL[i]}</h3>${r?`<p class="muted mb-4">${r.name} · ~${estMin(r)} min</p><button class="btn btn-primary w-full mb-2" data-start="${r.id}">Launch</button>`:'<p class="muted mb-4">Rest day.</p>'}<button class="btn btn-ghost w-full" id="edit">Edit this day</button>`); }
-  else if(b.id==='edit'){closeModal();toast('Schedule editor arrives in Step 2')}
+  else if(b.id==='edit'){planner.sched()}
   else if(b.id==='acct') S.user ? signOutUser() : authScreen();
 });
 // ---------- auth ----------
@@ -73,8 +74,22 @@ function authScreen(){
   $('#local').onclick=()=>{S.mode='local';LS.set('mode','local');closeModal()};
   if(fb.configured){ $('#g').onclick=go(signInGoogle); $('#si').onclick=go(()=>signInEmail($('#em').value,$('#pw').value)); $('#su').onclick=go(()=>signUpEmail($('#em').value,$('#pw').value)); }
 }
+// ---------- cloud sync (Firestore; queued offline by persistence) ----------
+const COL={routines:'routines',custom:'customExercises',cues:'cues'};
+const docs=k=>k==='routines'?S.routines:k==='custom'?exdb.state.custom:Object.entries(exdb.state.cues).map(([id,text])=>({id,text}));
+function save(k){ if(k==='routines'||k==='schedule')LS.set(k,S[k]); else exdb.persist();
+  if(!S.user||!fb.db)return; const {doc,setDoc}=fb.m,b=`users/${S.user.uid}`;
+  try{ if(k==='schedule')setDoc(doc(fb.db,b+'/schedule/main'),S.schedule); else docs(k).forEach(d=>setDoc(doc(fb.db,`${b}/${COL[k]}/${d.id}`),d)); }catch(e){console.warn(e)} }
+function remove(id){ if(S.user&&fb.db){const {doc,deleteDoc}=fb.m; deleteDoc(doc(fb.db,`users/${S.user.uid}/routines/${id}`)).catch(console.warn)} }
+async function pull(){ const {collection,getDocs,doc,getDoc}=fb.m,b=`users/${S.user.uid}`;
+  const rs=await getDocs(collection(fb.db,b+'/routines')); if(rs.empty)save('routines'); else {S.routines=rs.docs.map(d=>d.data());LS.set('routines',S.routines)}
+  const sc=await getDoc(doc(fb.db,b+'/schedule/main')); if(sc.exists()){S.schedule=sc.data();LS.set('schedule',S.schedule)} else save('schedule');
+  const cs=await getDocs(collection(fb.db,b+'/customExercises')); if(!cs.empty){exdb.state.custom=cs.docs.map(d=>d.data())} else save('custom');
+  const cu=await getDocs(collection(fb.db,b+'/cues')); if(!cu.empty){exdb.state.cues=Object.fromEntries(cu.docs.map(d=>[d.id,d.data().text]))} else save('cues');
+  exdb.persist(); exdb.reloadCustom(); }
+planner.init({S,modal,closeModal,toast,render,icons,estMin,save,remove});
 // ---------- boot ----------
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
 navigator.serviceWorker?.addEventListener('message',e=>{ if(e.data?.type==='notif-action') console.log('notif action',e.data.action); }); // TODO workout-player.js
 render();
-initFirebase().then(ok=>{ onUser(u=>{ S.user=u; if(u){S.mode='cloud';LS.set('mode','cloud')} render(); if(!u&&!S.mode) authScreen(); }); if(!ok&&!S.mode) authScreen(); });
+initFirebase().then(ok=>{ onUser(u=>{ S.user=u; if(u){S.mode='cloud';LS.set('mode','cloud');pull().then(render).catch(console.warn)} render(); if(!u&&!S.mode) authScreen(); }); if(!ok&&!S.mode) authScreen(); });
