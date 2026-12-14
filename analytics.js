@@ -1,6 +1,7 @@
-// Progress tab: exercise progression charts (incl. Est. 1RM, Time & Distance), 1RM leaderboard, weekly muscle-group volume, PR history, session history, bodyweight & measurements.
+// Progress tab: exercise progression charts (incl. Est. 1RM, Time & Distance), friends leaderboard, 1RM leaderboard, weekly muscle-group volume, PR history, session history, bodyweight & measurements.
 import { fb } from './firebase-config.js';
 import { getEx, MUSCLES } from './exercises-db.js';
+import { leaderboardCard } from './friends.js';
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem('ff:' + k)) ?? d } catch { return d } }, lset = (k, v) => localStorage.setItem('ff:' + k, JSON.stringify(v));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const isoD = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
@@ -131,7 +132,7 @@ export function progressView() {
    ${isTimed && pts.length ? `<div class="flex flex-wrap items-center gap-2 mt-3"><span class="pill">Best time: ${fmtDur(bestTime)}</span>${bestDist > 0 ? `<span class="pill" style="color:var(--cyan);background:rgba(34,211,238,.12)">Best distance: ${bestDist} km</span>` : ''}</div>` : ''}
    ${pts.length && hasDist && hasPace ? `<div class="an-canvas mt-3"><canvas id="c-ex"></canvas></div>${lastSets ? `<p class="muted text-xs mt-2">Last session: ${lastSets.map(fset).join(', ')}</p>` : ''}` : `<p class="muted mt-4">${!pts.length ? 'No sessions in this range.' : 'No distance logged for this exercise in this range yet.'}</p>`}`
    : '<p class="muted">Finish a workout to see exercise progression here.</p>'}</section>
-  ${oneRmCard()}${muscleVolumeCard()}${bwCard()}${msCard()}
+  ${leaderboardCard()}${oneRmCard()}${muscleVolumeCard()}${bwCard()}${msCard()}
   <section class="glass p-4 mb-4"><b>Personal records</b>${prs.length ? prs.map(p => `<div class="an-row"><span><span class="muted text-xs">${fmt(p.date)}</span><br>${esc(p.name)}</span><span class="pill" style="background:rgba(245,158,11,.15);color:#fbbf24">🏆 ${p.type === 'weight' ? p.value + ' kg' : p.type === 'reps' ? p.value + ' reps @ ' + p.at + ' kg' : p.type === 'distance' ? p.value + ' km' : fmtDur(p.value)}</span></div>`).join('') : '<p class="muted text-sm mt-2">No records yet. They appear when you beat a previous session.</p>'}</section>
   <section class="glass p-4"><b>Session history</b>${C.S.history.length ? C.S.history.slice(0, 20).map(h => `<button class="an-row" data-an="sess" data-id="${h.id}"><span><span class="muted text-xs">${fmt(h.date)}</span><br>${esc(h.routineName)}</span><span class="muted text-sm">${Math.round(h.actualSec / 60)} min${h.prs?.length ? ' · 🏆' + h.prs.length : ''}</span></button>`).join('') : '<p class="muted text-sm mt-2">No sessions yet.</p>'}</section></div>`;
 }
